@@ -270,6 +270,27 @@ ok('parametrlər (köməkçi payı) dəyişir', () => {
   must(call('saveSettings', { assistantShare: 30 }, adminToken));
 });
 
+console.log('Administrator recruiter deyil');
+ok('administrator vakansiyanın əsas və ya köməkçi recruiteri ola bilməz', () => {
+  const adminId = must(call('loadAll', {}, adminToken)).user.id;
+  fails(call('saveVacancy', { title: 'Test', company: 'NARDARAN INVEST MMC', openedAt: today }, adminToken), /administrator vakansiyanı aparmır/);
+  fails(call('saveVacancy', { title: 'Test', company: 'NARDARAN INVEST MMC', openedAt: today, recruiterId: adminId }, adminToken), /administrator/);
+  const d = must(call('saveVacancy', { title: 'Admin yaratdı', company: 'NARDARAN INVEST MMC', openedAt: today, recruiterId: rec3Id, assistants: [adminId, recId] }, adminToken));
+  assert.deepStrictEqual(JSON.parse(d.bundle.vacancies.find(v => v.id === d.id).assistants), [recId]);
+});
+ok('administrator müsahibə aparan kimi seçilə bilməz', () => {
+  const adminId = must(call('loadAll', {}, adminToken)).user.id;
+  const c = must(call('saveCandidate', { fullName: 'Admin Test Namizəd', phone: '0551230000' }, adminToken)).id;
+  fails(call('saveInterview', { candidateId: c, date: today, startTime: '10:00' }, adminToken), /administrator müsahibə aparmır/);
+  fails(call('saveInterview', { candidateId: c, recruiterId: adminId, date: today, startTime: '10:00' }, adminToken), /administrator/);
+  must(call('saveInterview', { candidateId: c, recruiterId: rec3Id, date: today, startTime: '10:00' }, adminToken));
+});
+ok('performans cədvəlində administrator yoxdur', () => {
+  const p = must(call('performance', { from: daysAgo(30), to: today }, adminToken));
+  assert.ok(p.rows.every(r => r.role !== 'admin'));
+  assert.strictEqual(p.rows.length, 3);
+});
+
 console.log('Köhnə formatda pozulmuş məlumatların təmiri');
 ok('tarixə çevrilmiş bal, vaxt və TRUE avtomatik düzəlir', () => {
   const e2 = createEnv();

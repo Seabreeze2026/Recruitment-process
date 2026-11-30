@@ -142,8 +142,11 @@
   const flowFor = (v) => stagesFor(v).filter(s => s !== 'İmtina');
   const canEditInt = (m) => !!m && (isAdmin() || (m.vacancyId ? isMember(S.ix.vac[m.vacancyId]) : (m.recruiterId === S.data.user.id || m.createdBy === S.data.user.id)));
   const recruiters = () => S.data.users.filter(u => u.active && u.role !== 'admin');
-  const teamIds = (v) => [v.recruiterId].concat(assistantsOf(v));
+  const isRec = (id) => { const u = S.ix.user[id]; return !!u && u.role !== 'admin'; };
+  const teamIds = (v) => [v.recruiterId].concat(assistantsOf(v)).filter(isRec);
+  const noRecruiter = (v) => !!v && !isRec(v.recruiterId);
   function teamAvatars(v) {
+    if (noRecruiter(v)) return '<span class="badge b-warn">Recruiter təyin olunmayıb</span>';
     return `<span class="av-stack">${teamIds(v).map((id, i) => `<span class="avatar xs" style="background:${avColor(id)}" title="${esc(userName(id))}${i === 0 ? ' (əsas)' : ' (köməkçi)'}">${esc(initials(userName(id)))}</span>`).join('')}</span>`;
   }
   const appsOfVac = (vid) => S.data.applications.filter(a => a.vacancyId === vid);
@@ -646,6 +649,7 @@
       ${!manage && member ? '<div class="info-box" style="margin-bottom:16px">Bu vakansiyada köməkçi recruitersiniz: namizəd əlavə edə, müsahibə apara və mərhələləri dəyişə bilərsiniz. Vakansiyanın özünü yalnız əsas recruiter dəyişir.</div>' : ''}
       <div class="grid grid-3" style="margin-bottom:20px">
         <div class="card card-pad"><h3 style="margin-bottom:12px">Komanda</h3>
+          ${noRecruiter(v) ? `<div class="hint-box" style="margin-bottom:10px">Bu vakansiyaya recruiter təyin olunmayıb. ${manage ? '"Redaktə et" ilə əsas recruiter seçin.' : ''}</div>` : ''}
           <div style="display:flex;flex-direction:column;gap:10px">${teamIds(v).map((uid, i) => `<div style="display:flex;align-items:center;gap:10px">${avatar(userName(uid), uid, 'sm')}<div><b>${esc(userName(uid))}</b><div><span class="badge ${i === 0 ? 'b-accent' : 'b-purple'}">${i === 0 ? 'Əsas recruiter' : 'Köməkçi recruiter'}</span></div></div></div>`).join('')}</div>
           <dl class="kv" style="margin-top:16px"><dt>Vakansiyanı verən</dt><dd>${esc(v.hiringManager || '—')}</dd><dt>Ə/H aralığı</dt><dd>${salaryRange(v)}</dd><dt>Minimum bal</dt><dd>${n1(minScoreOf(v))} / 5</dd>${v.note ? `<dt>Qeyd</dt><dd>${esc(v.note)}</dd>` : ''}</dl></div>
         <div class="card card-pad"><h3 style="margin-bottom:12px">Müddət</h3><dl class="kv">
@@ -672,8 +676,8 @@
   function vacancyForm(v) {
     v = v || {};
     const s = S.data.settings;
-    const people = S.data.users.filter(u => u.active);
-    const main = v.recruiterId || (isAdmin() ? '' : S.data.user.id);
+    const people = recruiters();
+    const main = (v.recruiterId && isRec(v.recruiterId)) ? v.recruiterId : (isAdmin() ? '' : S.data.user.id);
     const assist = assistantsOf(v);
     modal({
       title: v.id ? 'Vakansiyanı redaktə et' : 'Yeni vakansiya', size: 'lg',
@@ -1098,9 +1102,11 @@
   function conductorOptions(appId, generalMode, selected) {
     const me = S.data.user.id;
     let ids;
-    if (generalMode || !appId) ids = isAdmin() ? S.data.users.filter(u => u.active).map(u => u.id) : [me];
-    else { const a = S.ix.app[appId]; const v = a && S.ix.vac[a.vacancyId]; ids = v ? teamIds(v) : [me]; }
-    const sel = selected && ids.includes(selected) ? selected : (ids.includes(me) ? me : ids[0]);
+    if (generalMode || !appId) ids = isAdmin() ? recruiters().map(u => u.id) : [me];
+    else { const a = S.ix.app[appId]; const v = a && S.ix.vac[a.vacancyId]; ids = v ? teamIds(v) : (isAdmin() ? [] : [me]); }
+    if (!ids.length) return '<option value="">Əvvəlcə vakansiyaya recruiter təyin edin</option>';
+    const sel = selected && ids.includes(selected) ? selected : (ids.includes(me) ? me : (isAdmin() ? '' : ids[0]));
+    if (isAdmin() && !sel) return '<option value="">Seçin…</option>' + opts(ids.map(id => ({ value: id, label: userName(id) })), '');
     return opts(ids.map(id => ({ value: id, label: userName(id) + (appId && !generalMode && S.ix.app[appId] && S.ix.vac[S.ix.app[appId].vacancyId] && S.ix.vac[S.ix.app[appId].vacancyId].recruiterId === id ? ' (əsas)' : '') })), sel);
   }
   function interviewForm(m, preset) {
@@ -1153,7 +1159,7 @@
         ${field('Format', `<select name="format">${opts(s.formats, m.format || 'Oflayn')}</select>`)}
         ${field('Tarix', `<input type="date" name="date" value="${esc(m.date || t)}">`, { req: 1 })}
         <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:10px">${field('Başlama', `<input type="time" name="startTime" value="${esc(m.startTime || '')}">`, { req: 1 })}${field('Bitmə', `<input type="time" name="endTime" value="${esc(m.endTime || '')}">`, { attr: 'data-hide="attendance=İştirak etməyib"' })}</div>
-        ${field('İştirak edən İR əməkdaşı(ları)', `<input name="participantsHR" value="${esc(m.participantsHR || S.data.user.fullName)}">`)}
+        ${field('İştirak edən İR əməkdaşı(ları)', `<input name="participantsHR" value="${esc(m.participantsHR || (isAdmin() ? '' : S.data.user.fullName))}">`)}
         ${field('İştirak edən struktur rəhbəri(ləri)', `<input name="participantsManagers" id="mgrInp" value="${esc(m.participantsManagers || (v ? v.hiringManager : ''))}">`)}
         ${field('Tapşırıq növü', `<select name="taskType">${opts(s.taskTypes, m.taskType || 'Yoxdur')}</select>`)}
         ${field('Tapşırıq nəticəsi', `<input name="taskResult" value="${esc(m.taskResult)}">`, { attr: 'data-hide="taskType=Yoxdur|"' })}

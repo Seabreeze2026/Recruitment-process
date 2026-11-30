@@ -477,6 +477,8 @@ function publicUser_(u) {
   return { id: u.id, username: u.username, fullName: u.fullName, role: u.role, active: u.active === 'true', mustChange: u.mustChange === 'true' };
 }
 function isAdmin_(ctx) { return ctx.user && ctx.user.role === 'admin'; }
+/** Administrator yalnız platformanı idarə edir — vakansiya aparmır, müsahibə etmir, performansda yoxdur. */
+function isRecruiterUser_(u) { return !!u && u.active === 'true' && u.role !== 'admin'; }
 function requireAdmin_(ctx) { if (!isAdmin_(ctx)) throw new Error('Bu əməliyyat yalnız admin üçündür.'); }
 
 function setPassword_(userId, pw, mustChange) {
@@ -631,11 +633,10 @@ function saveVacancy_(ctx, d) {
   var smin = d.salaryMin === '' || d.salaryMin == null ? '' : num_(d.salaryMin);
   var smax = d.salaryMax === '' || d.salaryMax == null ? '' : num_(d.salaryMax);
   if (smin !== '' && smax !== '' && smin > smax) throw new Error('Ə/H minimumu maksimumdan böyük ola bilməz.');
-  var main = d.recruiterId || ctx.user.id;
-  var mu = users.get(main);
-  if (!mu || mu.active !== 'true') throw new Error('Əsas recruiteri seçin.');
+  var main = d.recruiterId || (isAdmin_(ctx) ? '' : ctx.user.id);
+  if (!isRecruiterUser_(users.get(main))) throw new Error('Əsas recruiteri seçin (administrator vakansiyanı aparmır).');
   var assistants = (Array.isArray(d.assistants) ? d.assistants : []).filter(function (id, i, arr) {
-    var u = users.get(id); return u && u.active === 'true' && id !== main && arr.indexOf(id) === i;
+    return isRecruiterUser_(users.get(id)) && id !== main && arr.indexOf(id) === i;
   });
   if (!isAdmin_(ctx) && main !== ctx.user.id && assistants.indexOf(ctx.user.id) < 0) {
     throw new Error('Siz bu vakansiyanın komandasında olmalısınız (əsas və ya köməkçi recruiter kimi).');
@@ -851,9 +852,8 @@ function saveInterview_(ctx, d) {
     candidateId = d.candidateId;
     if (!T_('Candidates').get(candidateId)) throw new Error('Namizədi seçin.');
   }
-  var conductor = d.recruiterId || ctx.user.id;
-  var cu = users.get(conductor);
-  if (!cu || cu.active !== 'true') throw new Error('Müsahibəni aparan recruiteri seçin.');
+  var conductor = d.recruiterId || (isAdmin_(ctx) ? '' : ctx.user.id);
+  if (!isRecruiterUser_(users.get(conductor))) throw new Error('Müsahibəni aparan recruiteri seçin (administrator müsahibə aparmır).');
   if (v && !isAdmin_(ctx) && conductor !== v.recruiterId && assistantsOf_(v).indexOf(conductor) < 0) {
     throw new Error('Müsahibəni aparan şəxs vakansiyanın komandasında olmalıdır.');
   }
@@ -1042,7 +1042,7 @@ function performanceAction_(ctx, d) {
   var to = isDate_(d.to) ? d.to : todayStr_();
   var users = T_('Users').all();
   var ids;
-  if (isAdmin_(ctx)) ids = users.filter(function (u) { return u.role !== 'admin' || u.active === 'true'; }).map(function (u) { return u.id; });
+  if (isAdmin_(ctx)) ids = users.filter(function (u) { return u.role !== 'admin'; }).map(function (u) { return u.id; });
   else ids = [ctx.user.id];
   var data = {
     vacancies: T_('Vacancies').all(), applications: T_('Applications').all(), interviews: T_('Interviews').all(),
@@ -1233,7 +1233,8 @@ function computePerformance_(data, s, opt) {
     return r;
   }).filter(function (r) {
     var hasData = r.info.activeVacancies || r.info.interviews || r.info.closedVacancies;
-    return hasData || (r.active && r.role !== 'admin') || opt.recruiterIds.length === 1;
+    if (r.role === 'admin') return false;
+    return hasData || r.active || opt.recruiterIds.length === 1;
   });
   rows.sort(function (a, b) { return (b.total === null ? -1 : b.total) - (a.total === null ? -1 : a.total); });
   var team = opt.includeTeam ? build('TEAM', 'Komanda üzrə ümumi') : null;
