@@ -284,6 +284,12 @@
   /* ======================= GİRİŞ ======================= */
   let loginTab = 'rec';
   let loginRecruiters = null;
+  // "Məni xatırla": hər istifadəçi üçün bu cihazda saxlanılan giriş açarı (parolun özü saxlanılmır)
+  const devices = {
+    all() { try { return JSON.parse(localStorage.getItem('rp_devices') || '{}'); } catch (e) { return {}; } },
+    get(u) { return this.all()[String(u || '').toLowerCase()] || ''; },
+    set(u, t) { const d = this.all(); if (t) d[String(u).toLowerCase()] = t; else delete d[String(u).toLowerCase()]; try { localStorage.setItem('rp_devices', JSON.stringify(d)); } catch (e) { /* */ } }
+  };
   async function renderLogin(msg) {
     document.title = 'Giriş — Seabreeze İşə Qəbul';
     $('#root').innerHTML = `<div class="login-wrap">
@@ -298,7 +304,8 @@
           ${loginTab === 'rec'
             ? field('Recruiter', `<select name="username" required><option value="">${loginRecruiters ? 'Adınızı seçin…' : 'Yüklənir…'}</option>${(loginRecruiters || []).map(r => `<option value="${esc(r.username)}" ${store.get('rp_last') === r.username ? 'selected' : ''}>${esc(r.fullName)}</option>`).join('')}</select>`)
             : field('İstifadəçi adı', `<input name="username" value="admin" autocomplete="username" autocapitalize="none">`)}
-          ${field('Parol', '<input name="password" type="password" autocomplete="current-password" required>')}
+          ${field('Parol', '<input name="password" type="password" autocomplete="current-password">')}
+          <div id="savedNote" class="info-box small hidden" style="margin-top:-6px;display:flex;justify-content:space-between;align-items:center;gap:8px"><span>✓ Bu cihazda yadda saxlanılıb — parol yazmadan daxil ola bilərsiniz.</span><button type="button" class="btn-link small" id="forgetBtn">Unut</button></div>
           <label class="check"><input type="checkbox" name="remember" ${store.get('rp_remember') !== '0' ? 'checked' : ''}> Məni xatırla <span class="muted small">(30 gün)</span></label>
           <button class="btn btn-primary btn-lg" type="submit">Daxil ol</button>
         </div>
@@ -306,20 +313,43 @@
       </form></div></div>`;
     const f = $('#loginForm');
     $$('.seg-tabs button', f).forEach(b => b.addEventListener('click', () => { loginTab = b.dataset.tab; renderLogin(); }));
-    if (f.password && (loginTab === 'adm' || f.username.value)) f.password.focus();
+    const syncSaved = () => {
+      const has = !!devices.get(f.username.value);
+      $('#savedNote', f).classList.toggle('hidden', !has);
+      f.password.placeholder = has ? '••••••••  (yadda saxlanılıb)' : '';
+      if (has) f.remember.checked = true;
+    };
+    f.username.addEventListener(loginTab === 'rec' ? 'change' : 'input', syncSaved);
+    $('#forgetBtn', f).addEventListener('click', () => {
+      const t = devices.get(f.username.value);
+      if (t) call('forgetDevice', { deviceToken: t }).catch(() => {});
+      devices.set(f.username.value, '');
+      syncSaved(); f.password.focus();
+    });
+    syncSaved();
+    if (f.password && (loginTab === 'adm' || f.username.value) && !devices.get(f.username.value)) f.password.focus();
     f.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!f.username.value) { renderLogin('Adınızı seçin.'); return; }
+      const uname = f.username.value;
+      const dev = devices.get(uname);
+      if (!f.password.value && !dev) { renderLogin('Parolu daxil edin.'); return; }
       const btn = f.querySelector('[type=submit]'); btn.disabled = true;
       const remember = f.remember.checked;
+      if (loginTab === 'rec') store.set('rp_last', uname, true);
       try {
-        const d = await call('login', { username: f.username.value, password: f.password.value, remember, asAdmin: loginTab === 'adm' });
+        const d = await call('login', { username: uname, password: f.password.value, deviceToken: f.password.value ? '' : dev, remember, asAdmin: loginTab === 'adm' });
+        if (remember && d.deviceToken) devices.set(uname, d.deviceToken);
+        else if (!remember && dev) { devices.set(uname, ''); if (f.password.value) call('forgetDevice', { deviceToken: dev }).catch(() => {}); }
         store.set('rp_token', d.token, remember);
         store.set('rp_remember', remember ? '1' : '0', true);
         if (loginTab === 'rec') store.set('rp_last', f.username.value, true);
         if (d.bundle) { applyBundle(d.bundle); shell(); render(); if (S.data.user.mustChange) passwordModal(true); }
         else await boot();
-      } catch (err) { btn.disabled = false; renderLogin(err.message); }
+      } catch (err) {
+        if (err.device) devices.set(uname, '');
+        btn.disabled = false; renderLogin(err.message);
+      }
     });
     if (loginTab === 'rec' && !loginRecruiters) {
       try { loginRecruiters = (await call('loginOptions', {})).recruiters; renderLogin(msg); }

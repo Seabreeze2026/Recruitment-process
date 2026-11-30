@@ -39,6 +39,7 @@
       if (!json.ok) {
         const err = new Error(String(json.error || 'Naməlum xəta').replace(/^AUTH: /, ''));
         if (/^AUTH:/.test(json.error || '')) err.auth = true;
+        if (/^DEVICE:/.test(json.error || '')) { err.device = true; err.message = String(json.error).replace(/^DEVICE: /, ''); }
         if (/^DUPLICATE:/.test(json.error || '')) {
           const p = json.error.split(':');
           err.duplicateId = p[1];

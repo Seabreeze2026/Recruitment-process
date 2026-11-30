@@ -184,6 +184,15 @@ def run(page, br):
     assert "P1" not in page.locator("#main").inner_text()
     shot(page, "15_perf_recruiter")
 
+    # "Məni xatırla": çıxışdan sonra ad seçilir, parol yazmadan giriş
+    page.click("button[data-act=logout]"); page.wait_for_selector("#loginForm")
+    page.select_option("select[name=username]", "nesibe"); page.wait_for_selector("#savedNote.hidden", state="attached")
+    page.select_option("select[name=username]", "sebnem")
+    page.wait_for_selector("#savedNote:not(.hidden)")
+    shot(page, "15b_login_remembered")
+    page.click("button[type=submit]")
+    page.wait_for_selector(".sidebar")
+
     # admin
     page.click("button[data-act=logout]"); page.wait_for_selector("#loginForm")
     page.click(".seg-tabs button[data-tab=adm]")

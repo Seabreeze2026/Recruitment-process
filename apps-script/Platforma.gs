@@ -92,6 +92,7 @@ var PUBLIC_ACTIONS = {
   ping: function () { return { time: nowIso_() }; },
   loginOptions: loginOptions_,
   login: login_,
+  forgetDevice: forgetDevice_,
   publicForm: publicForm_,
   publicSubmit: publicSubmit_
 };
@@ -126,7 +127,7 @@ function route_(req) {
   var action = String(req.action || '');
   var data = req.data || {};
   if (PUBLIC_ACTIONS[action]) {
-    return withLockIf_(action === 'login' || action === 'publicSubmit', function () {
+    return withLockIf_(action === 'login' || action === 'publicSubmit' || action === 'forgetDevice', function () {
       return PUBLIC_ACTIONS[action](data);
     });
   }
@@ -419,7 +420,15 @@ function login_(data) {
   if (u.lockedUntil && new Date(u.lockedUntil) > new Date()) {
     throw new Error('Çox sayda səhv cəhd. Hesab ' + APP.LOCK_MINUTES + ' dəqiqəlik bloklanıb.');
   }
-  if (hash_(password, u.salt) !== u.hash) {
+  // "Məni xatırla": bu cihaz üçün verilmiş açarla parolsuz giriş
+  var deviceRow = null;
+  if (data.deviceToken && !password) {
+    var dth = sha256_(String(data.deviceToken));
+    deviceRow = T_('Sessions').find(function (r) { return r.tokenHash === dth && r.remember === 'device'; });
+    var validDevice = deviceRow && deviceRow.userId === u.id && new Date(deviceRow.expiresAt).getTime() > Date.now() &&
+      !(u.tokensValidAfter && deviceRow.createdAt < u.tokensValidAfter);
+    if (!validDevice) throw new Error('DEVICE: Yadda saxlanılmış giriş etibarsızdır. Parolu daxil edin.');
+  } else if (hash_(password, u.salt) !== u.hash) {
     var fc = (parseInt(u.failedCount, 10) || 0) + 1;
     var patch = { failedCount: fc };
     if (fc >= APP.LOCK_AFTER) { patch.failedCount = 0; patch.lockedUntil = new Date(Date.now() + APP.LOCK_MINUTES * 60000).toISOString(); }
@@ -437,10 +446,28 @@ function login_(data) {
   var expired = sess.all().filter(function (r) { return new Date(r.expiresAt).getTime() < now; });
   if (expired.length > 20) sess.rewrite(sess.all().filter(function (r) { return new Date(r.expiresAt).getTime() >= now; }).map(strip_));
   T_('Sessions').insert({ tokenHash: sha256_(token), userId: u.id, expiresAt: new Date(now + ttlMs).toISOString(), createdAt: created, remember: remember ? 'true' : 'false' });
+  // cihaz açarı: çıxışdan sonra da parolsuz girişə imkan verir (30 gün)
+  var deviceToken = '';
+  if (remember) {
+    if (deviceRow) deviceToken = String(data.deviceToken);
+    else {
+      deviceToken = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+      T_('Sessions').insert({ tokenHash: sha256_(deviceToken), userId: u.id, expiresAt: new Date(now + APP.REMEMBER_DAYS * 86400000).toISOString(), createdAt: created, remember: 'device' });
+    }
+  } else if (deviceRow) {
+    T_('Sessions').remove(deviceRow.tokenHash);
+  }
   CacheService.getScriptCache().put('s_' + sha256_(token), JSON.stringify({ uid: u.id, created: created, exp: now + ttlMs }), Math.min(21600, Math.floor(ttlMs / 1000)));
   audit_({ user: u }, 'Sistemə giriş', 'Users', u.id, remember ? 'Məni xatırla' : '');
   // girişlə birlikdə bütün məlumat qaytarılır — əlavə sorğuya ehtiyac qalmır
-  return { token: token, user: publicUser_(u), expiresAt: new Date(now + ttlMs).toISOString(), bundle: bundle_({ user: T_('Users').get(u.id) }) };
+  return { token: token, deviceToken: deviceToken, user: publicUser_(u), expiresAt: new Date(now + ttlMs).toISOString(), bundle: bundle_({ user: T_('Users').get(u.id) }) };
+}
+
+function forgetDevice_(data) {
+  var dth = sha256_(String(data.deviceToken || ''));
+  var row = T_('Sessions').find(function (r) { return r.tokenHash === dth && r.remember === 'device'; });
+  if (row) T_('Sessions').remove(row.tokenHash);
+  return { ok: true };
 }
 
 function auth_(token) {
@@ -452,7 +479,7 @@ function auth_(token) {
   var raw = cache.get('s_' + th);
   if (raw) { try { info = JSON.parse(raw); } catch (e) { info = null; } }
   if (!info) {
-    var s = T_('Sessions').find(function (r) { return r.tokenHash === th; });
+    var s = T_('Sessions').find(function (r) { return r.tokenHash === th && r.remember !== 'device'; });
     if (!s) throw new Error(fail);
     info = { uid: s.userId, created: s.createdAt, exp: new Date(s.expiresAt).getTime() };
     var left = Math.floor((info.exp - Date.now()) / 1000);

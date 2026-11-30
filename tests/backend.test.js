@@ -270,6 +270,34 @@ ok('parametrlər (köməkçi payı) dəyişir', () => {
   must(call('saveSettings', { assistantShare: 30 }, adminToken));
 });
 
+console.log('Məni xatırla (cihaz açarı)');
+ok('"Məni xatırla" ilə cihaz açarı verilir, çıxışdan sonra parolsuz giriş olur', () => {
+  const l = must(call('login', { username: 'emiliya', password: 'Emiliya2026', remember: true }));
+  assert.ok(l.deviceToken && l.deviceToken.length >= 32);
+  fails(call('loadAll', {}, l.deviceToken), /Sessiya/);           // cihaz açarı sessiya kimi işləmir
+  must(call('logout', {}, l.token));
+  const l2 = must(call('login', { username: 'emiliya', password: '', deviceToken: l.deviceToken, remember: true }));
+  assert.strictEqual(l2.deviceToken, l.deviceToken);
+  must(call('loadAll', {}, l2.token));
+  fails(call('login', { username: 'sebnem', password: '', deviceToken: l.deviceToken, remember: true }), /^DEVICE:/); // başqa istifadəçi
+  rec3Token = l2.token;
+});
+ok('"Məni xatırla" söndürüləndə açar ləğv olunur', () => {
+  const l = must(call('login', { username: 'emiliya', password: 'Emiliya2026', remember: true }));
+  must(call('login', { username: 'emiliya', password: '', deviceToken: l.deviceToken, remember: false }));
+  fails(call('login', { username: 'emiliya', password: '', deviceToken: l.deviceToken, remember: true }), /^DEVICE:/);
+});
+ok('"Unut" və parol dəyişikliyi açarı etibarsız edir', () => {
+  const a = must(call('login', { username: 'emiliya', password: 'Emiliya2026', remember: true })).deviceToken;
+  must(call('forgetDevice', { deviceToken: a }));
+  fails(call('login', { username: 'emiliya', password: '', deviceToken: a, remember: true }), /^DEVICE:/);
+  const b = must(call('login', { username: 'emiliya', password: 'Emiliya2026', remember: true })).deviceToken;
+  must(call('resetPassword', { id: rec3Id, password: 'Emiliya2026' }, adminToken));
+  fails(call('login', { username: 'emiliya', password: '', deviceToken: b, remember: true }), /^DEVICE:/);
+  rec3Token = must(call('login', { username: 'emiliya', password: 'Emiliya2026' })).token;
+});
+ok('parolsuz və açarsız giriş rədd edilir', () => fails(call('login', { username: 'emiliya', password: '' }), /səhvdir/));
+
 console.log('Administrator recruiter deyil');
 ok('administrator vakansiyanın əsas və ya köməkçi recruiteri ola bilməz', () => {
   const adminId = must(call('loadAll', {}, adminToken)).user.id;
