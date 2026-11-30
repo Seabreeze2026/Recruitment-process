@@ -401,6 +401,38 @@ ok('performans cədvəlində administrator yoxdur', () => {
   assert.strictEqual(p.rows.length, 3);
 });
 
+console.log('Silmə (yalnız admin)');
+ok('recruiter silə bilməz', () => {
+  const b = must(call('loadAll', {}, recToken));
+  fails(call('deleteVacancy', { id: b.vacancies[0].id }, recToken), /admin/);
+  fails(call('deleteCandidates', { ids: [b.candidates[0].id] }, recToken), /admin/);
+});
+ok('vakansiya bütün bağlı məlumatla silinir', () => {
+  const b0 = must(call('loadAll', {}, adminToken));
+  const v = b0.vacancies.find(x => x.id === hv);
+  const appsN = b0.applications.filter(a => a.vacancyId === hv).length;
+  assert.ok(appsN > 10);
+  const r = must(call('deleteVacancy', { id: hv }, adminToken));
+  assert.strictEqual(r.removed.applications, appsN);
+  assert.ok(!r.bundle.vacancies.some(x => x.id === hv));
+  assert.ok(!r.bundle.applications.some(a => a.vacancyId === hv));
+  assert.ok(!r.bundle.interviews.some(m => m.vacancyId === hv));
+  assert.ok(r.bundle.candidates.some(c => c.fullName === 'Namizəd 3'), 'namizədlər bazada qalır');
+});
+ok('namizədlər toplu silinir (müraciət və müsahibələri ilə)', () => {
+  const b0 = must(call('loadAll', {}, adminToken));
+  const ids = b0.candidates.filter(c => /^Namizəd \d+$/.test(c.fullName)).map(c => c.id);
+  assert.strictEqual(ids.length, 20);
+  const r = must(call('deleteCandidates', { ids }, adminToken));
+  assert.strictEqual(r.removed.candidates, 20);
+  assert.ok(!r.bundle.candidates.some(c => ids.includes(c.id)));
+  const before = b0.interviews.length;
+  const one = b0.interviews.find(m => m.vacancyId)[ 'candidateId' ];
+  const r2 = must(call('deleteCandidates', { ids: [one] }, adminToken));
+  assert.ok(r2.bundle.interviews.length < before);
+  assert.ok(!r2.bundle.applications.some(a => a.candidateId === one));
+});
+
 console.log('Köhnə formatda pozulmuş məlumatların təmiri');
 ok('tarixə çevrilmiş bal, vaxt və TRUE avtomatik düzəlir', () => {
   const e2 = createEnv();

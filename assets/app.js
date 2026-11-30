@@ -28,9 +28,9 @@
 
   /* ======================= VƏZİYYƏT ======================= */
   const S = {
-    data: null, ix: {}, perf: null, audit: null, ui: { dd: null, tip: 0, tipTimer: null }, sel: new Set(), selVac: null,
+    data: null, ix: {}, perf: null, audit: null, ui: { dd: null, tip: 0, tipTimer: null }, sel: new Set(), selVac: null, candSel: new Set(),
     f: {
-      dash: { months: 6 },
+      dash: { period: '6' },
       vac: { q: '', status: 'Aktiv', company: '', rec: '', role: '' },
       cand: { q: '', source: '' },
       board: { vac: '' },
@@ -467,7 +467,7 @@
   }
   function lineChart(labels, series, opt) {
     opt = opt || {};
-    const W = 640, H = 240, L = 36, R = 14, T = 14, B = 34;
+    const W = 640, H = 240, L = 40, R = 30, T = 18, B = 34;
     const all = series.flatMap(s => s.values.filter(v => v != null));
     let max = Math.max(opt.minMax || 1, ...all);
     if (opt.percent) max = 100; else max = Math.ceil(max);
@@ -575,9 +575,21 @@
     const intSeries = months6.map(m => d.interviews.filter(x => x.date.slice(0, 7) === m).length);
     const upcoming = d.interviews.filter(m => !m.attendance && m.date >= t).length;
     const stat = (cls, icon, val, lbl, series, color, k) => `<div class="card stat">${deltaBadge(series[5], series[4])}<div class="ic ${cls}">${ic(icon)}</div><div class="val">${val}</div><div class="lbl">${lbl}</div>${sparkSvg(series, color, k)}</div>`;
-    const nm = S.f.dash.months;
-    const ms = monthsBack(nm);
-    const hires = ms.map(m => d.applications.filter(a => a.stage === 'İşə qəbul' && (a.hireDate || '').slice(0, 7) === m).length);
+    // dövr: son 6/12 ay və ya konkret ay (həftələr üzrə)
+    const per = String(S.f.dash.period || '6');
+    const hiredOn = (from, to) => d.applications.filter(a => a.stage === 'İşə qəbul' && isDate(a.hireDate) && a.hireDate >= from && a.hireDate <= to).length;
+    let chartLabels, hires;
+    if (per.startsWith('m:')) {
+      const ym = per.slice(2), last = +monthEnd(ym).slice(8);
+      const weeks = [[1, 7], [8, 14], [15, 21], [22, 28]].concat(last > 28 ? [[29, last]] : []);
+      chartLabels = weeks.map(([a, b]) => `${a}–${b} ${MONTHS_SHORT[+ym.slice(5) - 1]}`);
+      hires = weeks.map(([a, b]) => hiredOn(`${ym}-${String(a).padStart(2, '0')}`, `${ym}-${String(b).padStart(2, '0')}`));
+    } else {
+      const ms = monthsBack(+per);
+      chartLabels = ms.map(m => MONTHS_SHORT[+m.slice(5) - 1]);
+      hires = ms.map(m => hiredOn(m + '-01', monthEnd(m)));
+    }
+    const periodOpts = [{ value: '6', label: 'Son 6 ay' }, { value: '12', label: 'Son 12 ay' }].concat(monthsBack(12).reverse().map(m => ({ value: 'm:' + m, label: `${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}` })));
     const act = d.applications.filter(a => { const v = S.ix.vac[a.vacancyId]; return v && (v.status === 'Açıq' || v.status === 'Dayandırılıb' || (a.stage === 'İşə qəbul' && (a.hireDate || '').slice(0, 7) === ym)); });
     const parts = [
       { l: 'Müraciət', v: act.filter(a => a.stage === 'Müraciət').length, c: '#1676a8' },
@@ -599,8 +611,8 @@
         ${stat('ic-purple', 'int', upcoming, 'Gözləyən müsahibə', intSeries, '#8577ee', 4)}
       </div>
       <div class="dash-row-2" style="margin-bottom:20px">
-        <div class="card"><div class="card-head"><h3>${ic('chart')} İşə qəbul dinamikanız</h3><select data-filter="dash.months" style="width:auto;border-radius:999px">${opts([{ value: 6, label: 'Son 6 ay' }, { value: 12, label: 'Son 12 ay' }], nm)}</select></div>
-          <div style="padding:0 18px 14px">${lineChart(ms.map(m => MONTHS_SHORT[+m.slice(5) - 1]), [{ name: 'İşə qəbul', values: hires, color: '#0e7c86' }], { id: 'h', labels: true })}</div></div>
+        <div class="card"><div class="card-head"><h3>${ic('chart')} İşə qəbul dinamikanız</h3><select data-filter="dash.period" style="width:auto;border-radius:999px">${opts(periodOpts, per)}</select></div>
+          <div style="padding:0 18px 14px">${lineChart(chartLabels, [{ name: 'İşə qəbul', values: hires, color: '#0e7c86' }], { id: 'h', labels: true })}${per.startsWith('m:') ? `<div class="center muted small">Cəmi: <b>${hires.reduce((a, b) => a + b, 0)}</b> işə qəbul</div>` : ''}</div></div>
         <div class="card"><div class="card-head"><h3>${ic('pie')} Namizədlərin mərhələlər üzrə bölgüsü</h3></div>
           <div style="display:flex;align-items:center;gap:22px;padding:0 22px 20px;flex-wrap:wrap">${donut(parts, total, 'Ümumi')}
             <table style="flex:1;min-width:210px;border-collapse:collapse;font-size:13.5px">${parts.map(p => `<tr><td style="padding:7px 0"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${p.c};margin-right:8px"></span>${esc(p.l)}</td><td class="right num" style="padding:7px 10px;font-weight:650">${p.v}</td><td class="right num muted">${total ? Math.round(p.v / total * 100) : 0}%</td></tr>`).join('')}</table></div></div>
@@ -688,7 +700,8 @@
           <h2>${esc(v.title)}</h2>
           <div class="vh-sub">${esc(v.company)}${v.department ? ' · ' + esc(v.department) : ''}${v.hiringManager ? ' · Rəhbər: ' + esc(v.hiringManager) : ''}</div></div>
           <div class="actions vh-actions">${manage ? `<button class="btn" data-act="editVacancy" data-id="${v.id}">Redaktə et</button>` : ''}${statusBtns}
-            ${canAdd ? `<button class="btn" data-act="addToVacancy" data-id="${v.id}">+ Namizəd</button><button class="btn btn-cta" data-act="cvUpload" data-id="${v.id}">⇪ CV-ləri yüklə</button>` : ''}</div></div>
+            ${canAdd ? `<button class="btn" data-act="addToVacancy" data-id="${v.id}">+ Namizəd</button><button class="btn btn-cta" data-act="cvUpload" data-id="${v.id}">⇪ CV-ləri yüklə</button>` : ''}
+            ${isAdmin() ? `<button class="btn btn-danger" data-act="delVacancy" data-id="${v.id}" title="Vakansiyanı tam sil">🗑 Sil</button>` : ''}</div></div>
         <div class="vh-stats">${heroStat('Ümumi müraciət', applicantsOf(v))}${heroStat('Prosesdə', apps.filter(a => !CLOSED.includes(a.stage)).length)}${heroStat('İşə qəbul / plan', `${hired} / ${esc(v.headcount)}`)}${heroStat('Açıq qaldığı gün', `${openDays} <small>/ ${target}</small>`)}${heroStat('Son tarix', fmtD(v.deadline))}</div>
       </div>
       ${isHist(v) ? '<div class="info-box" style="margin-bottom:16px"><b>Keçmiş vakansiya:</b> məlumatı real tarixlərlə daxil edin — mərhələ dəyişəndə tarix soruşulur və mərhələ atlamaq olar. Bu vakansiyanın müsahibələri "Nəticələrin vaxtında yazılması" göstəricisinə təsir etmir.</div>' : ''}
@@ -1112,11 +1125,12 @@
       <div class="card"><div class="filters">
         <input type="search" placeholder="Axtar: ad, telefon, email…" value="${esc(f.q)}" data-filter="cand.q" style="min-width:260px">
         <select data-filter="cand.source">${opts(s.sources, f.source, 'Bütün mənbələr')}</select></div>
-      ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Ad, soyad</th><th>Əlaqə</th><th>Mənbə</th><th class="right">Ə/H gözləntisi</th><th>Vakansiya</th><th>Mərhələ (status)</th><th>Əlavə olunub</th></tr></thead><tbody>
+      ${isAdmin() && S.candSel.size ? `<div class="move-bar" style="margin:0;border-radius:0;border-left:none;border-right:none;background:#fdf0ee"><b>Seçilən: ${S.candSel.size}</b><span class="sep"></span><button class="btn btn-danger btn-sm" data-act="delSelCandidates">🗑 Seçilənləri sil</button><button class="btn btn-sm" style="margin-left:auto" data-act="candSelClear">Seçimi təmizlə</button></div>` : ''}
+      ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>${isAdmin() ? `<th style="width:44px" data-act="candSelAll" data-on="${list.slice(0, 500).every(c => S.candSel.has(c.id)) ? '0' : '1'}"><input type="checkbox" ${list.length && list.slice(0, 500).every(c => S.candSel.has(c.id)) ? 'checked' : ''}></th>` : ''}<th>ID</th><th>Ad, soyad</th><th>Əlaqə</th><th>Mənbə</th><th class="right">Ə/H gözləntisi</th><th>Vakansiya</th><th>Mərhələ (status)</th><th>Əlavə olunub</th></tr></thead><tbody>
       ${list.slice(0, 500).map(c => {
         const apps = appsOfCand(c.id);
         const gen = S.data.interviews.filter(m => m.candidateId === c.id && !m.vacancyId).length;
-        return `<tr class="click" data-act="openCandidate" data-id="${c.id}"><td class="muted">${esc(c.id)}</td><td><b>${esc(c.fullName)}</b>${c.cvUrl ? ' <span class="badge">CV</span>' : ''}</td>
+        return `<tr class="click" data-act="openCandidate" data-id="${c.id}" ${S.candSel.has(c.id) ? 'style="background:#fdf4f2"' : ''}>${isAdmin() ? `<td data-act="candSel" data-id="${c.id}"><input type="checkbox" ${S.candSel.has(c.id) ? 'checked' : ''}></td>` : ''}<td class="muted">${esc(c.id)}</td><td><b>${esc(c.fullName)}</b>${c.cvUrl ? ' <span class="badge">CV</span>' : ''}</td>
           <td class="small">${esc(c.phone || '')}<div class="muted">${esc(c.email || '')}</div></td><td class="small">${esc(c.source || '—')}</td><td class="right num">${money(c.salaryExpectation)}</td>
           <td>${apps.map(a => `<div class="small" style="height:26px;display:flex;align-items:center">${esc(vacTitle(a.vacancyId))}</div>`).join('')}${gen ? `<div class="small" style="height:26px;display:flex;align-items:center">Vakansiyasız müsahibə</div>` : ''}${!apps.length && !gen ? `<span class="muted small">${isAdmin() ? 'Ümumi baza' : 'Ümumi baza / digər vakansiya'}</span>` : ''}</td>
           <td>${apps.map(a => `<div style="height:26px;display:flex;align-items:center">${stageBadge(a.stage)}</div>`).join('')}${gen ? `<div style="height:26px;display:flex;align-items:center"><span class="badge b-purple">${gen} müsahibə</span></div>` : ''}${!apps.length && !gen ? '<span class="muted small">—</span>' : ''}</td><td class="small nowrap">${fmtD(c.createdAt)}</td></tr>`;
@@ -1193,7 +1207,7 @@
           ${myOpen.length ? `<div style="margin-top:12px;display:flex;gap:6px"><select id="addVacSel">${opts(myOpen.map(v => ({ value: v.id, label: v.title + ' — ' + v.company })))}</select><button type="button" class="btn" data-act="addCandToVac" data-id="${c.id}">Vakansiyaya əlavə et</button></div>` : ''}
           ${gen.length ? `<h3 style="margin:18px 0 8px">Vakansiyasız müsahibələr</h3><ul class="list-plain" style="border:1px solid var(--line);border-radius:12px">${gen.map(x => `<li style="cursor:pointer;border-top:none" data-act="openInterview" data-id="${x.id}"><div><b>${fmtD(x.date)} ${esc(x.startTime)}</b><div class="muted small">${esc(userName(x.recruiterId))}</div></div>${attBadge(x)}</li>`).join('')}</ul>` : ''}
         </div></div>
-        <div style="margin-top:16px"><button type="button" class="btn btn-sm" data-act="editCandidate" data-id="${c.id}">Məlumatları redaktə et</button></div>`
+        <div style="margin-top:16px;display:flex;gap:8px"><button type="button" class="btn btn-sm" data-act="editCandidate" data-id="${c.id}">Məlumatları redaktə et</button>${isAdmin() ? `<button type="button" class="btn btn-sm btn-danger" style="margin-left:auto" data-act="delCandidate" data-id="${c.id}">🗑 Namizədi sil</button>` : ''}</div>`
     });
     m.el.dataset.cand = id;
   }
@@ -1883,6 +1897,25 @@
     satLink: (el) => satLinkFlow(el.dataset.id),
     addToVacancy: (el) => addToVacancyModal(el.dataset.id),
     cvUpload: (el) => cvUploadModal(el.dataset.id),
+    delVacancy: async (el) => {
+      const v = S.ix.vac[el.dataset.id];
+      const apps = appsOfVac(v.id).length, ints = S.data.interviews.filter(m => m.vacancyId === v.id).length;
+      if (!(await confirmBox('Vakansiyanı sil', `<b>${esc(v.title)}</b> tam silinəcək: ${apps} namizəd müraciəti, ${ints} müsahibə, qiymətləndirmələr və rəhbər sorğusu ilə birlikdə. Namizədlərin özləri bazada qalır.<br><br><b>Bu əməliyyat geri qaytarılmır.</b>`, 'Bəli, sil', true))) return;
+      try { await act('deleteVacancy', { id: v.id }, 'Vakansiya silindi.'); location.hash = '#/vacancies'; } catch (e) { toast(e.message, true); }
+    },
+    delCandidate: async (el) => {
+      const c = S.ix.cand[el.dataset.id];
+      if (!(await confirmBox('Namizədi sil', `<b>${esc(c.fullName)}</b> bütün vakansiyalardakı müraciətləri, müsahibələri və qiymətləndirmələri ilə birlikdə silinəcək.<br><br><b>Bu əməliyyat geri qaytarılmır.</b>`, 'Bəli, sil', true))) return;
+      try { await act('deleteCandidates', { ids: [c.id] }, 'Namizəd silindi.'); $$('.modal-back').forEach(b => b.remove()); } catch (e) { toast(e.message, true); }
+    },
+    candSel: (el) => { const id = el.dataset.id; if (S.candSel.has(id)) S.candSel.delete(id); else S.candSel.add(id); render(); },
+    candSelAll: (el) => { const q = S.f.cand.q.toLowerCase(); $$('td[data-act=candSel]').forEach(td => { if (el.dataset.on === '1') S.candSel.add(td.dataset.id); else S.candSel.delete(td.dataset.id); }); render(); },
+    candSelClear: () => { S.candSel = new Set(); render(); },
+    delSelCandidates: async () => {
+      const n = S.candSel.size;
+      if (!(await confirmBox('Namizədləri sil', `Seçilən <b>${n}</b> namizəd bütün müraciətləri, müsahibələri və qiymətləndirmələri ilə birlikdə silinəcək.<br><br><b>Bu əməliyyat geri qaytarılmır.</b>`, `Bəli, ${n} namizədi sil`, true))) return;
+      try { const ids = Array.from(S.candSel); for (let i = 0; i < ids.length; i += 200) await act('deleteCandidates', { ids: ids.slice(i, i + 200) }); S.candSel = new Set(); render(); toast(`${n} namizəd silindi.`); } catch (e) { toast(e.message, true); }
+    },
     vdStage: (el) => { S.f.vd.stage = el.dataset.stage; render(); },
     selApp: (el) => { const id = el.dataset.id; if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id); render(); },
     selAll: (el) => { const v = selVacancy(); const list = appsOfVac(v.id).filter(a => !S.f.vd.stage || a.stage === S.f.vd.stage); list.forEach(a => { if (el.dataset.on === '1') S.sel.add(a.id); else S.sel.delete(a.id); }); render(); },
@@ -2066,7 +2099,6 @@
     const [grp, key] = el.dataset.filter.split('.');
     S.f[grp][key] = el.value;
     if (grp === 'perf') S.perf = null;
-    if (grp === 'dash') S.f.dash.months = +el.value;
     clearTimeout(filterTimer);
     const isText = el.type === 'search';
     filterTimer = setTimeout(() => {

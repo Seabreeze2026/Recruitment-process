@@ -122,7 +122,9 @@ var WRITE_ACTIONS = {
   cancelLink: cancelLink_,
   saveUser: saveUser_,
   resetPassword: resetPassword_,
-  saveSettings: saveSettings_
+  saveSettings: saveSettings_,
+  deleteVacancy: deleteVacancy_,
+  deleteCandidates: deleteCandidates_
 };
 
 function route_(req) {
@@ -972,6 +974,49 @@ function bulkImportCandidates_(ctx, d) {
   var out = { created: created, linked: linked, already: already, added: newApps.length, errors: errors };
   if (d.final !== false) out.bundle = bundle_(ctx);
   return out;
+}
+
+/* ======================= SİLMƏ (yalnız admin) ======================= */
+
+/** Cədvəldən şərtə uyğun sətirləri silir (bütün cədvəli bir dəfəyə yenidən yazır). */
+function purge_(name, shouldDelete) {
+  var t = T_(name);
+  var keep = t.all().filter(function (r) { return !shouldDelete(r); });
+  var removed = t.all().length - keep.length;
+  if (removed) t.rewrite(keep.map(strip_));
+  return removed;
+}
+
+function deleteVacancy_(ctx, d) {
+  requireAdmin_(ctx);
+  var v = T_('Vacancies').get(d.id);
+  if (!v) throw new Error('Vakansiya tapılmadı.');
+  var mIds = {}; T_('Interviews').all().forEach(function (m) { if (m.vacancyId === v.id) mIds[m.id] = true; });
+  var n = {
+    scorecards: purge_('Scorecards', function (r) { return mIds[r.interviewId]; }),
+    interviews: purge_('Interviews', function (r) { return r.vacancyId === v.id; }),
+    applications: purge_('Applications', function (r) { return r.vacancyId === v.id; }),
+    satisfaction: purge_('Satisfaction', function (r) { return r.vacancyId === v.id; })
+  };
+  purge_('Vacancies', function (r) { return r.id === v.id; });
+  audit_(ctx, 'Vakansiya silindi', 'Vacancies', v.id, v.title + ' — ' + n.applications + ' müraciət, ' + n.interviews + ' müsahibə');
+  return { bundle: bundle_(ctx), removed: n };
+}
+
+function deleteCandidates_(ctx, d) {
+  requireAdmin_(ctx);
+  var ids = {}; (Array.isArray(d.ids) ? d.ids : []).forEach(function (id) { ids[id] = true; });
+  var list = T_('Candidates').all().filter(function (c) { return ids[c.id]; });
+  if (!list.length) throw new Error('Namizəd seçilməyib.');
+  var mIds = {}; T_('Interviews').all().forEach(function (m) { if (ids[m.candidateId]) mIds[m.id] = true; });
+  var n = {
+    scorecards: purge_('Scorecards', function (r) { return mIds[r.interviewId]; }),
+    interviews: purge_('Interviews', function (r) { return ids[r.candidateId]; }),
+    applications: purge_('Applications', function (r) { return ids[r.candidateId]; }),
+    candidates: purge_('Candidates', function (r) { return ids[r.id]; })
+  };
+  audit_(ctx, 'Namizəd(lər) silindi', 'Candidates', '', list.map(function (c) { return c.fullName; }).join(', ').slice(0, 400));
+  return { bundle: bundle_(ctx), removed: n };
 }
 
 /* ======================= MÜSAHİBƏLƏR ======================= */
