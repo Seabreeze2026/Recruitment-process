@@ -73,7 +73,9 @@ h3 { font-size: 16px; }
 .main { padding: 26px 34px 60px; min-width: 0; position: relative; }
 .main::before { content: ""; position: absolute; top: 0; right: 0; width: 60%; height: 220px; pointer-events: none; z-index: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 220' preserveAspectRatio='none'%3E%3Cpath d='M0 0 H800 V140 C640 210 520 80 360 120 S120 60 0 40 Z' fill='%23dff0f6'/%3E%3Cpath d='M220 0 H800 V90 C680 150 560 40 420 80 S260 40 220 0 Z' fill='%23cfe8f1' opacity='.7'/%3E%3C/svg%3E") top right / 100% 100% no-repeat; opacity: .75; }
 .main > * { position: relative; z-index: 1; }
-.topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
+.topbar { z-index: 30 !important; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.topbar > div:first-child { flex: 1; min-width: 0; }
+.top-right { flex: none; }
 .topbar h1 { font-size: 30px; }
 .topbar .sub { color: var(--ink-2); margin-top: 6px; font-size: 15px; }
 .top-right { display: flex; align-items: center; gap: 14px; }
@@ -346,6 +348,7 @@ textarea { resize: vertical; min-height: 72px; }
   .logout span { display: none; }
   .main { padding: 18px; }
   .main::before { width: 100%; }
+  .topbar { flex-wrap: wrap; }
   .topbar h1 { font-size: 24px; }
   .date-chip { display: none; }
   .grid-2, .form-grid, .dash-row-2, .grid-4 { grid-template-columns: 1fr; }

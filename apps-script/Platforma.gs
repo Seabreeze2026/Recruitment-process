@@ -196,10 +196,15 @@ function T_(name) {
   if (last > 1) {
     var rng = sh.getRange(2, 1, last - 1, cols.length);
     var values = rng.getValues();
-    var disp = rng.getDisplayValues();
+    // ekran dəyərləri yalnız Sheet-in tarixə/vaxta çevirdiyi hücrə varsa oxunur (sürət üçün)
+    var needDisp = false;
+    for (var a = 0; a < values.length && !needDisp; a++) {
+      for (var b = 0; b < values[a].length; b++) { if (Object.prototype.toString.call(values[a][b]) === '[object Date]') { needDisp = true; break; } }
+    }
+    var disp = needDisp ? rng.getDisplayValues() : null;
     for (var i = 0; i < values.length; i++) {
       var o = { _row: i + 2 };
-      for (var j = 0; j < cols.length; j++) o[cols[j]] = normCell_(values[i][j], disp[i][j]);
+      for (var j = 0; j < cols.length; j++) o[cols[j]] = normCell_(values[i][j], disp ? disp[i][j] : undefined);
       if (o[cols[0]] !== '') rows.push(o);
     }
   }
@@ -434,7 +439,8 @@ function login_(data) {
   T_('Sessions').insert({ tokenHash: sha256_(token), userId: u.id, expiresAt: new Date(now + ttlMs).toISOString(), createdAt: created, remember: remember ? 'true' : 'false' });
   CacheService.getScriptCache().put('s_' + sha256_(token), JSON.stringify({ uid: u.id, created: created, exp: now + ttlMs }), Math.min(21600, Math.floor(ttlMs / 1000)));
   audit_({ user: u }, 'Sistemə giriş', 'Users', u.id, remember ? 'Məni xatırla' : '');
-  return { token: token, user: publicUser_(u), expiresAt: new Date(now + ttlMs).toISOString() };
+  // girişlə birlikdə bütün məlumat qaytarılır — əlavə sorğuya ehtiyac qalmır
+  return { token: token, user: publicUser_(u), expiresAt: new Date(now + ttlMs).toISOString(), bundle: bundle_({ user: T_('Users').get(u.id) }) };
 }
 
 function auth_(token) {

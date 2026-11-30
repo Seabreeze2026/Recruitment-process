@@ -122,8 +122,13 @@
   function resultBadge(r) { if (!r) return '—'; return `<span class="badge ${r === 'Bəyənildi' ? 'b-good' : r === 'Bəyənilmədi' ? 'b-bad' : 'b-warn'}">${esc(r)}</span>`; }
 
   /* ======================= MƏLUMAT ======================= */
-  function applyBundle(b) {
+  // Son məlumat brauzerdə saxlanılır: sayt dərhal açılır, təzə məlumat arxa planda yüklənir
+  const CACHE_KEY = 'rp_cache';
+  function saveCache(b) { try { store.set(CACHE_KEY, JSON.stringify(b), store.get('rp_remember') === '1'); } catch (e) { /* yaddaş dolubsa keçirik */ } }
+  function loadCache() { try { const raw = store.get(CACHE_KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } }
+  function applyBundle(b, noSave) {
     if (!b) return;
+    if (!noSave) saveCache(b);
     S.data = b;
     const map = (arr) => { const o = {}; arr.forEach(x => { o[x.id] = x; }); return o; };
     S.ix = { user: map(b.users), vac: map(b.vacancies), cand: map(b.candidates), app: map(b.applications), int: map(b.interviews) };
@@ -309,7 +314,8 @@
         store.set('rp_token', d.token, remember);
         store.set('rp_remember', remember ? '1' : '0', true);
         if (loginTab === 'rec') store.set('rp_last', f.username.value, true);
-        await boot();
+        if (d.bundle) { applyBundle(d.bundle); shell(); render(); if (S.data.user.mustChange) passwordModal(true); }
+        else await boot();
       } catch (err) { btn.disabled = false; renderLogin(err.message); }
     });
     if (loginTab === 'rec' && !loginRecruiters) {
@@ -320,6 +326,7 @@
   async function logout(expired) {
     try { if (!expired) await call('logout', {}); } catch (e) { /* */ }
     store.del('rp_token');
+    store.del(CACHE_KEY);
     S.data = null;
     clearInterval(S.ui.tipTimer);
     renderLogin(expired ? 'Sessiya bitib, yenidən daxil olun.' : '');
@@ -544,7 +551,8 @@
     const tips = tipsList();
     const soon = sortBy(d.interviews.filter(m => !m.attendance && m.date >= t && m.date <= addDays(t, 2)), m => m.date + m.startTime);
     const name = S.data.user.role === 'admin' ? S.data.user.fullName : shortName(S.data.user.fullName).split(' ')[0];
-    return topbar(`Salam, ${esc(name)}!`, 'Seabreeze işə qəbul platformasına xoş gəlmisiniz') + `
+    const scope = isAdmin() ? 'Göstəricilər bütün komanda üzrədir' : 'Göstəricilər sizin vakansiyalarınız üzrədir (əsas və köməkçi olduğunuz)';
+    return topbar(`Salam, ${esc(name)}!`, `Seabreeze işə qəbul platformasına xoş gəlmisiniz<div class="muted small" style="margin-top:4px">${scope}</div>`) + `
       <div class="grid grid-4" style="margin-bottom:20px">
         ${stat('ic-navy', 'vac', active, 'Aktiv vakansiya', activeSeries, '#0e7c86', 1)}
         ${stat('ic-blue', 'cand', appSeries[5], 'Bu ay müraciət', appSeries, '#2a88d4', 2)}
@@ -1417,8 +1425,20 @@
   }
 
   /* ======================= İXRAC ======================= */
-  function exportRows(name, headers, rows) {
+  function loadXlsx() {
+    if (window.XLSX) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const sc = document.createElement('script');
+      sc.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.mini.min.js';
+      const t = setTimeout(() => resolve(false), 6000);
+      sc.onload = () => { clearTimeout(t); resolve(!!window.XLSX); };
+      sc.onerror = () => { clearTimeout(t); resolve(false); };
+      document.head.appendChild(sc);
+    });
+  }
+  async function exportRows(name, headers, rows) {
     const file = `${name}_${today()}`;
+    await loadXlsx();
     if (window.XLSX) {
       const ws = window.XLSX.utils.aoa_to_sheet([headers].concat(rows));
       ws['!cols'] = headers.map((h, i) => ({ wch: Math.min(50, Math.max(String(h).length, ...rows.map(r => String(r[i] == null ? '' : r[i]).length)) + 2) }));
@@ -1597,14 +1617,19 @@
   /* ======================= BAŞLANĞIC ======================= */
   async function boot() {
     if (!store.get('rp_token')) return renderLogin();
-    $('#root').innerHTML = '<div style="min-height:100vh;display:grid;place-items:center" class="muted">Yüklənir…</div>';
+    const cached = loadCache();
+    if (cached && cached.user) { applyBundle(cached, true); shell(); render(); }
+    else $('#root').innerHTML = '<div style="min-height:100vh;display:grid;place-items:center" class="muted">Yüklənir…</div>';
     try {
-      applyBundle(await call('loadAll', {}));
-      shell(); render();
-      if (S.data.user.mustChange) passwordModal(true);
+      const fresh = await call('loadAll', {});
+      applyBundle(fresh);
+      if (!$('#main') || (cached && cached.user && cached.user.id !== fresh.user.id)) shell();
+      render();
+      if (S.data.user.mustChange && !$('.modal-back')) passwordModal(true);
     } catch (e) {
       if (e.auth) return logout(true);
-      renderLogin(e.message);
+      if (cached) toast('Təzə məlumat yüklənmədi: ' + e.message, true);
+      else renderLogin(e.message);
     }
   }
   boot();
