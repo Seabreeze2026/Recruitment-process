@@ -10,6 +10,7 @@
 
 var APP = {
   SCHEMA_VERSION: 3,
+  BUILD: '2026-11-30.2',          // kod versiyası — API ünvanını brauzerdə açanda görünür
   SESSION_HOURS: 12,            // "Məni xatırla" seçilməyəndə
   REMEMBER_DAYS: 30,            // "Məni xatırla" seçiləndə
   LOCK_AFTER: 5,
@@ -69,7 +70,7 @@ function defaultSettings_() {
 /* ======================= HTTP GİRİŞ NÖQTƏLƏRİ ======================= */
 
 function doGet() {
-  return json_({ ok: true, data: { service: 'recruitment-process', version: APP.SCHEMA_VERSION, time: nowIso_() } });
+  return json_({ ok: true, data: { service: 'recruitment-process', build: APP.BUILD, version: APP.SCHEMA_VERSION, time: nowIso_() } });
 }
 
 function doPost(e) {
