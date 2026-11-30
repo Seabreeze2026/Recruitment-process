@@ -3,10 +3,18 @@
   const cfg = window.APP_CONFIG || {};
   const API_URL = (new URLSearchParams(location.search).get('api')) || cfg.API_URL;
 
+  // "Məni xatırla" seçiləndə localStorage, əks halda sessionStorage (brauzer bağlananda silinir)
   const store = {
-    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* yaddaş əlçatmazdır */ } },
-    del(k) { try { localStorage.removeItem(k); } catch (e) { /* */ } }
+    get(k) {
+      try { return sessionStorage.getItem(k) || localStorage.getItem(k); } catch (e) { return null; }
+    },
+    set(k, v, persist) {
+      try {
+        (persist ? localStorage : sessionStorage).setItem(k, v);
+        (persist ? sessionStorage : localStorage).removeItem(k);
+      } catch (e) { /* yaddaş əlçatmazdır */ }
+    },
+    del(k) { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch (e) { /* */ } }
   };
 
   let pending = 0;

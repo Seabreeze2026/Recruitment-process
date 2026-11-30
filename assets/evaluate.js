@@ -20,7 +20,7 @@
     box.innerHTML = `<form id="evf" novalidate>
       <div class="ev-head"><h1 style="font-size:20px">Namizədin qiymətləndirilməsi</h1>
         <p class="muted" style="margin:6px 0 0">Hörmətli ${esc(f.evaluatorName)}, keçirilən müsahibə üzrə namizədi qiymətləndirməyinizi xahiş edirik.</p></div>
-      <dl class="kv" style="margin-bottom:10px"><dt>Namizəd</dt><dd>${esc(f.candidate)}</dd><dt>Vakansiya</dt><dd>${esc(f.vacancy)} · ${esc(f.company)}</dd><dt>Müsahibə</dt><dd>${esc(d)} ${esc(f.time || '')}</dd></dl>
+      <dl class="kv" style="margin-bottom:10px"><dt>Namizəd</dt><dd>${esc(f.candidate)}</dd><dt>Vakansiya</dt><dd>${esc(f.vacancy)}${f.company ? ' · ' + esc(f.company) : ''}</dd><dt>Müsahibə</dt><dd>${esc(d)} ${esc(f.time || '')}</dd></dl>
       <div class="info-box small">Hər meyar üzrə namizədi <b>vakansiyanın tələblərinə görə</b> qiymətləndirin, digər namizədlərlə müqayisəyə görə yox. Qiymətləriniz digər iştirakçılara onlar da təhvil verənə qədər göstərilmir.</div>
       ${f.criteria.map((c, i) => `<div class="scale-row"><b>${esc(c)} <span style="color:var(--bad)">*</span></b><div class="scale-opts">${[1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="c${i}" value="${n}"><b>${n}</b>${esc((f.scale || {})[n] || '')}</label>`).join('')}</div></div>`).join('')}
       <div class="grid" style="gap:12px;margin-top:16px">
@@ -50,7 +50,7 @@
     box.innerHTML = `<form id="evf" novalidate>
       <div class="ev-head"><h1 style="font-size:20px">Recruiter işinin qiymətləndirilməsi</h1>
         <p class="muted" style="margin:6px 0 0">Hörmətli ${esc(f.managerName)}, vakansiya bağlandı. Cəmi 1 sual.</p></div>
-      <dl class="kv" style="margin-bottom:16px"><dt>Vakansiya</dt><dd>${esc(f.vacancy)} · ${esc(f.company)}</dd><dt>Recruiter</dt><dd>${esc(f.recruiter)}</dd></dl>
+      <dl class="kv" style="margin-bottom:16px"><dt>Vakansiya</dt><dd>${esc(f.vacancy)} · ${esc(f.company)}</dd><dt>Recruiter(lər)</dt><dd>${esc(f.recruiter)}</dd></dl>
       <p style="font-weight:600">Bu vakansiya üzrə recruiterin işindən (sürət, namizədlərin uyğunluğu, ünsiyyət) nə dərəcədə razısınız? <span style="color:var(--bad)">*</span></p>
       <div class="stars">${[1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="score" value="${n}"><b>${n}</b>${labels[n]}</label>`).join('')}</div>
       <div class="grid" style="gap:12px;margin-top:16px">

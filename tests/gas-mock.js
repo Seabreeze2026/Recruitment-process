@@ -4,6 +4,9 @@ const vm = require('vm');
 const crypto = require('crypto');
 const path = require('path');
 
+// Real Sheet kimi: aparıcı apostrof mətn işarəsidir və saxlanmır
+function clean(v) { if (v == null) return ''; return (typeof v === 'string' && v.charAt(0) === "'") ? v.slice(1) : v; }
+
 function createSheet(name) {
   let data = []; // 2D array
   let maxRows = 1000, maxCols = 26;
@@ -18,18 +21,23 @@ function createSheet(name) {
       for (let i = data.length - 1; i >= 0; i--) if (data[i] && data[i].some(v => v !== '' && v != null)) return i + 1;
       return 0;
     },
-    appendRow: (vals) => { data[sh.getLastRow()] = vals.map(v => (v == null ? '' : v)); },
+    appendRow: (vals) => { data[sh.getLastRow()] = vals.map(clean); },
     deleteRow: (r) => { data.splice(r - 1, 1); },
     getRange: (r, c, nr = 1, nc = 1) => {
       const rng = {
         setNumberFormat: () => rng, setFontWeight: () => rng, setBackground: () => rng,
+        clearContent: () => {
+          for (let i = 0; i < nr; i++) { if (data[r - 1 + i]) for (let j = 0; j < nc; j++) data[r - 1 + i][c - 1 + j] = ''; }
+          return rng;
+        },
         setValues: (vals) => {
           for (let i = 0; i < nr; i++) {
             data[r - 1 + i] = data[r - 1 + i] || [];
-            for (let j = 0; j < nc; j++) data[r - 1 + i][c - 1 + j] = vals[i][j];
+            for (let j = 0; j < nc; j++) data[r - 1 + i][c - 1 + j] = clean(vals[i][j]);
           }
           return rng;
         },
+        getDisplayValues: () => rng.getValues().map(row => row.map(v => (v instanceof Date ? (v._disp || v.toISOString()) : String(v)))),
         getValues: () => {
           const out = [];
           for (let i = 0; i < nr; i++) {

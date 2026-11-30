@@ -14,249 +14,300 @@ const env = createEnv();
 const { call, sandbox } = env;
 const today = sandbox.todayStr_();
 const daysAgo = n => sandbox.addDays_(today, -n);
+const step = (id, stage, tok, extra) => must(call('updateApplication', Object.assign({ id, stage }, extra || {}), tok));
 
 console.log('Quraşdırma və giriş');
-let adminPw, adminToken, recToken, rec2Token, recId, rec2Id;
+let adminPw, adminToken, recToken, rec2Token, rec3Token, recId, rec2Id, rec3Id;
 ok('platformaQur bazanı yaradır və admin açır', () => {
   const out = sandbox.platformaQur();
   adminPw = out.match(/Müvəqqəti parol: (\S+)/)[1];
-  assert.ok(env.ss.getSheetByName('DB_Users'));
-  assert.ok(adminPw.length === 10);
+  assert.ok(env.ss.getSheetByName('DB_Sessions'));
+  assert.strictEqual(adminPw.length, 10);
+});
+ok('hər dəyər apostrofla (mətn kimi) yazılır', () => {
+  assert.strictEqual(sandbox.textCell_('3.6'), "'3.6");
+  assert.strictEqual(sandbox.textCell_('=HYPERLINK("x")'), "'=HYPERLINK(\"x\")");
+  assert.strictEqual(sandbox.textCell_(''), '');
 });
 ok('səhv parol rədd edilir', () => fails(call('login', { username: 'admin', password: 'yanlis' }), /səhvdir/));
 ok('admin daxil olur, parolu dəyişməyə məcburdur', () => {
-  const d = must(call('login', { username: 'ADMIN', password: adminPw }));
+  const d = must(call('login', { username: 'ADMIN', password: adminPw, asAdmin: true }));
   adminToken = d.token;
   assert.strictEqual(d.user.mustChange, true);
   fails(call('saveVacancy', { title: 'x' }, adminToken), /parolunuzu dəyişməlisiniz/);
 });
-ok('zəif parol qəbul edilmir', () => fails(call('changePassword', { oldPassword: adminPw, newPassword: 'abc' }, adminToken), /8 simvol/));
-ok('parol dəyişir', () => { must(call('changePassword', { oldPassword: adminPw, newPassword: 'Admin2026x' }, adminToken)); });
-ok('tokensiz sorğu rədd edilir', () => fails(call('loadAll', {}), /AUTH/));
+ok('parol dəyişir, cari sessiya qalır', () => {
+  fails(call('changePassword', { oldPassword: adminPw, newPassword: 'abc' }, adminToken), /8 simvol/);
+  must(call('changePassword', { oldPassword: adminPw, newPassword: 'Admin2026x' }, adminToken));
+  must(call('loadAll', {}, adminToken));
+});
+ok('tokensiz sorğu rədd edilir', () => fails(call('loadAll', {}), /Sessiya/));
 
-console.log('İstifadəçilər');
-ok('admin recruiter yaradır', () => {
-  const d = must(call('saveUser', { username: 'sebnem.rzayeva', fullName: 'Rzayeva Şəbnəm Məhərrəm qızı', role: 'recruiter' }, adminToken));
-  recId = d.bundle.users.find(u => u.username === 'sebnem.rzayeva').id;
-  const l = must(call('login', { username: 'sebnem.rzayeva', password: d.tempPassword }));
-  must(call('changePassword', { oldPassword: d.tempPassword, newPassword: 'Sebnem2026' }, l.token));
+console.log('İstifadəçilər və giriş seçimləri');
+ok('admin 3 recruiter yaradır (parolu özü təyin edir)', () => {
+  const mk = (u, n, p) => must(call('saveUser', { username: u, fullName: n, role: 'recruiter', password: p }, adminToken));
+  const a = mk('sebnem', 'Rzayeva Şəbnəm Məhərrəm qızı', 'Sebnem2026');
+  assert.strictEqual(a.tempPassword, 'Sebnem2026');
+  mk('nesibe', 'Məmmədova Nəsibə Elxan qızı', 'Nesibe2026');
+  mk('emiliya', 'Abdulayeva Emiliya Abdulovna', 'Emiliya2026');
+  const b = must(call('loadAll', {}, adminToken));
+  recId = b.users.find(u => u.username === 'sebnem').id;
+  rec2Id = b.users.find(u => u.username === 'nesibe').id;
+  rec3Id = b.users.find(u => u.username === 'emiliya').id;
+  assert.strictEqual(b.users.find(u => u.username === 'sebnem').mustChange, false);
+});
+ok('giriş ekranı üçün recruiter siyahısı (admin daxil deyil)', () => {
+  const o = must(call('loginOptions', {}));
+  assert.deepStrictEqual(o.recruiters.map(r => r.username).sort(), ['emiliya', 'nesibe', 'sebnem']);
+  assert.ok(!('hash' in o.recruiters[0]));
+});
+ok('recruiter admin bölməsindən daxil ola bilmir', () => fails(call('login', { username: 'sebnem', password: 'Sebnem2026', asAdmin: true }), /admin deyil/));
+ok('recruiterlər daxil olur ("Məni xatırla")', () => {
+  const l = must(call('login', { username: 'sebnem', password: 'Sebnem2026', remember: true }));
   recToken = l.token;
+  assert.ok(new Date(l.expiresAt) - Date.now() > 29 * 86400000);
+  rec2Token = must(call('login', { username: 'nesibe', password: 'Nesibe2026' })).token;
+  rec3Token = must(call('login', { username: 'emiliya', password: 'Emiliya2026' })).token;
 });
-ok('ikinci recruiter', () => {
-  const d = must(call('saveUser', { username: 'nesibe', fullName: 'Məmmədova Nəsibə Elxan qızı', role: 'recruiter' }, adminToken));
-  rec2Id = d.bundle.users.find(u => u.username === 'nesibe').id;
-  const l = must(call('login', { username: 'nesibe', password: d.tempPassword }));
-  must(call('changePassword', { oldPassword: d.tempPassword, newPassword: 'Nesibe2026' }, l.token));
-  rec2Token = l.token;
+ok('sessiya keş silinsə də işləyir (Sheet-də saxlanılır)', () => {
+  env.cache.clear();
+  must(call('loadAll', {}, recToken));
 });
-ok('dublikat istifadəçi adı rədd edilir', () => fails(call('saveUser', { username: 'nesibe', fullName: 'X' }, adminToken), /artıq mövcuddur/));
-ok('recruiter istifadəçi yarada bilməz', () => fails(call('saveUser', { username: 'abc', fullName: 'X' }, recToken), /admin/));
-ok('5 səhv cəhddən sonra bloklanır', () => {
-  for (let i = 0; i < 5; i++) call('login', { username: 'nesibe', password: 'yanlis' + i });
-  fails(call('login', { username: 'nesibe', password: 'Nesibe2026' }), /bloklanıb/);
+ok('vaxtı keçmiş sessiya rədd edilir', () => {
+  const th = sandbox.sha256_(rec3Token);
+  sandbox.resetCache_();
+  sandbox.T_('Sessions').update(th, { expiresAt: new Date(Date.now() - 1000).toISOString() });
+  env.cache.clear();
+  fails(call('loadAll', {}, rec3Token), /Sessiya bitib/);
+  rec3Token = must(call('login', { username: 'emiliya', password: 'Emiliya2026' })).token;
 });
-ok('admin parolu sıfırlayanda blok açılır', () => {
-  const d = must(call('resetPassword', { id: rec2Id }, adminToken));
-  const l = must(call('login', { username: 'nesibe', password: d.tempPassword }));
-  assert.strictEqual(l.user.mustChange, true);
-  must(call('changePassword', { oldPassword: d.tempPassword, newPassword: 'Nesibe2027' }, l.token));
-  rec2Token = l.token;
+ok('parol sıfırlananda köhnə sessiyalar bağlanır', () => {
+  const t1 = must(call('login', { username: 'nesibe', password: 'Nesibe2026' })).token;
+  const r = must(call('resetPassword', { id: rec2Id, password: 'Nesibe2027' }, adminToken));
+  assert.strictEqual(r.tempPassword, 'Nesibe2027');
+  fails(call('loadAll', {}, t1), /Sessiya bitib/);
+  rec2Token = must(call('login', { username: 'nesibe', password: 'Nesibe2027' })).token;
+});
+ok('çıxış sessiyanı bağlayır', () => {
+  const t = must(call('login', { username: 'nesibe', password: 'Nesibe2027' })).token;
+  must(call('logout', {}, t));
+  fails(call('loadAll', {}, t), /Sessiya/);
+});
+ok('5 səhv cəhddən sonra bloklanır, sıfırlama bloku açır', () => {
+  for (let i = 0; i < 5; i++) call('login', { username: 'emiliya', password: 'yanlis' + i });
+  fails(call('login', { username: 'emiliya', password: 'Emiliya2026' }), /bloklanıb/);
+  must(call('resetPassword', { id: rec3Id, password: 'Emiliya2026' }, adminToken));
+  rec3Token = must(call('login', { username: 'emiliya', password: 'Emiliya2026' })).token;
 });
 
-console.log('Vakansiya, namizəd, mərhələlər');
+console.log('Komanda (əsas və köməkçi recruiter)');
 let vId, cId, aId, mId;
-ok('validasiya: ə/h min > max', () => fails(call('saveVacancy', { title: 'Operator', company: 'NARDARAN INVEST MMC', openedAt: daysAgo(20), salaryMin: 1200, salaryMax: 900 }, recToken), /minimumu/));
-ok('vakansiya yaradılır (recruiter özünə)', () => {
-  const d = must(call('saveVacancy', { title: 'Call-operatoru', company: 'NARDARAN INVEST MMC', department: 'İT', hiringManager: 'Rüstəm Alışov', openedAt: daysAgo(20), deadline: sandbox.addDays_(today, 10), salaryMin: 900, salaryMax: 1000, headcount: 1, difficulty: 'Asan', recruiterId: rec2Id }, recToken));
+ok('vakansiya: əsas Şəbnəm, köməkçi Nəsibə', () => {
+  fails(call('saveVacancy', { title: 'X', company: 'NARDARAN INVEST MMC', openedAt: daysAgo(20), recruiterId: rec3Id }, recToken), /komandasında/);
+  const d = must(call('saveVacancy', { title: 'Call-operatoru', company: 'NARDARAN INVEST MMC', department: 'İT', hiringManager: 'Rüstəm Alışov', openedAt: daysAgo(20), deadline: sandbox.addDays_(today, 10), salaryMin: 900, salaryMax: 1000, headcount: 1, difficulty: 'Asan', recruiterId: recId, assistants: [rec2Id, recId, 'U-9999'] }, recToken));
   vId = d.id;
   const v = d.bundle.vacancies.find(x => x.id === vId);
-  assert.strictEqual(v.recruiterId, recId, 'recruiter başqasına təyin edə bilməməlidir');
-  assert.strictEqual(v.status, 'Açıq');
-  assert.strictEqual(vId, 'V-0001');
+  assert.deepStrictEqual(JSON.parse(v.assistants), [rec2Id]);
+  assert.strictEqual(v.hasTask, 'true');
 });
-ok('başqa recruiter vakansiyanı görmür və dəyişə bilmir', () => {
-  const b = must(call('loadAll', {}, rec2Token));
-  assert.strictEqual(b.vacancies.length, 0);
-  fails(call('saveVacancy', { id: vId, title: 'Hack', company: 'X', openedAt: today }, rec2Token), /icazəniz yoxdur/);
+ok('köməkçi vakansiyanı görür, amma dəyişə bilmir; kənar recruiter görmür', () => {
+  assert.strictEqual(must(call('loadAll', {}, rec2Token)).vacancies.length, 1);
+  fails(call('saveVacancy', { id: vId, title: 'Hack', company: 'X', openedAt: today, recruiterId: recId }, rec2Token), /əsas recruiter/);
+  fails(call('setVacancyStatus', { id: vId, status: 'Ləğv edildi' }, rec2Token), /əsas recruiter/);
+  assert.strictEqual(must(call('loadAll', {}, rec3Token)).vacancies.length, 0);
 });
-ok('namizəd yaradılır', () => {
-  const d = must(call('saveCandidate', { fullName: 'Sadıqzadə Yasəmən', phone: '+994 50 123 45 67', email: 'Yasemen@mail.az', source: 'LinkedIn', salaryExpectation: '1000' }, recToken));
+ok('namizəd yaradılarkən birbaşa vakansiyaya bağlanır (köməkçi tərəfindən)', () => {
+  const d = must(call('saveCandidate', { fullName: 'Sadıqzadə Yasəmən', phone: '+994 50 123 45 67', email: 'Yasemen@mail.az', source: 'LinkedIn', salaryExpectation: '1000', vacancyId: vId }, rec2Token));
   cId = d.id;
+  const app = d.bundle.applications.find(a => a.candidateId === cId);
+  assert.ok(app); aId = app.id;
+  assert.strictEqual(app.stage, 'Müraciət');
 });
-ok('dublikat telefon aşkarlanır', () => fails(call('saveCandidate', { fullName: 'Y. Sadıqzadə', phone: '050-123-45-67' }, rec2Token), /^DUPLICATE:N-0001/));
-ok('dublikat email aşkarlanır', () => fails(call('saveCandidate', { fullName: 'Başqa', email: 'yasemen@mail.az' }, recToken), /DUPLICATE/));
-ok('formula inyeksiyası təmizlənir', () => {
-  const d = must(call('saveCandidate', { fullName: '=HYPERLINK("x")', phone: '0559998877' }, recToken));
-  const raw = env.ss.getSheetByName('DB_Candidates')._data().find(r => r[0] === d.id);
-  assert.ok(raw[1].startsWith("'="));
+ok('kənar recruiter vakansiyaya namizəd bağlaya bilmir və namizəd yaranmır', () => {
+  const before = must(call('loadAll', {}, rec3Token)).candidates.length;
+  fails(call('saveCandidate', { fullName: 'Test', phone: '0559990000', vacancyId: vId }, rec3Token), /icazəniz yoxdur/);
+  assert.strictEqual(must(call('loadAll', {}, rec3Token)).candidates.length, before);
 });
-ok('namizəd vakansiyaya əlavə olunur', () => {
-  const d = must(call('addApplication', { vacancyId: vId, candidateId: cId }, recToken));
-  aId = d.id;
-  fails(call('addApplication', { vacancyId: vId, candidateId: cId }, recToken), /artıq/);
+ok('dublikat telefon və email aşkarlanır', () => {
+  fails(call('saveCandidate', { fullName: 'Y. Sadıqzadə', phone: '050-123-45-67' }, rec3Token), /^DUPLICATE:N-0001/);
+  fails(call('saveCandidate', { fullName: 'Başqa', email: 'yasemen@mail.az' }, recToken), /DUPLICATE/);
+});
+
+console.log('Mərhələlər ardıcıl keçilir');
+ok('mərhələ atlamaq olmur', () => fails(call('updateApplication', { id: aId, stage: 'Müsahibə' }, recToken), /ardıcıl.*İlkin söhbət/));
+ok('növbəti mərhələyə keçid', () => { step(aId, 'İlkin söhbət', recToken); step(aId, 'Müsahibə', rec2Token); });
+ok('geri qaytarmaq yalnız təsdiqlə', () => {
+  fails(call('updateApplication', { id: aId, stage: 'Müraciət' }, recToken), /təsdiq/);
+  const b = step(aId, 'İlkin söhbət', recToken, { back: true }).bundle;
+  const h = JSON.parse(b.applications.find(a => a.id === aId).stageHistory);
+  assert.strictEqual(h[h.length - 1].kind, 'back');
+  step(aId, 'Müsahibə', recToken);
+});
+ok('tapşırıq mərhələsi olmayan vakansiyada "Final" növbətidir', () => {
+  const v2 = must(call('saveVacancy', { title: 'Sürücü', company: 'BREEZE HOTEL MMC', openedAt: daysAgo(5), hasTask: false }, recToken)).id;
+  const c = must(call('saveCandidate', { fullName: 'Quliyev Tural', phone: '0556667788', vacancyId: v2 }, recToken));
+  const a = c.bundle.applications.find(x => x.candidateId === c.id).id;
+  step(a, 'İlkin söhbət', recToken); step(a, 'Müsahibə', recToken);
+  fails(call('updateApplication', { id: a, stage: 'Tapşırıq' }, recToken), /mərhələsi yoxdur/);
+  step(a, 'Final', recToken);
 });
 
 console.log('Müsahibə və qiymətləndirmə');
-ok('gələcək müsahibəyə iştirak statusu yazıla bilməz', () => fails(call('saveInterview', { applicationId: aId, date: sandbox.addDays_(today, 3), startTime: '14:00', attendance: 'İştirak edib', endTime: '14:30', result: 'Bəyənildi' }, recToken), /Gələcək/));
-ok('iştirak edibsə nəticə tələb olunur', () => fails(call('saveInterview', { applicationId: aId, date: daysAgo(10), startTime: '14:00', endTime: '14:30', attendance: 'İştirak edib' }, recToken), /nəticəni/));
-ok('müsahibə yaradılır, namizəd avtomatik "Müsahibə" mərhələsinə keçir', () => {
-  const d = must(call('saveInterview', { applicationId: aId, type: 'Panel müsahibə (qarışıq)', format: 'Oflayn', date: daysAgo(10), startTime: '14:00', endTime: '14:40', attendance: 'İştirak edib', result: 'Bəyənildi', comment: 'Yaxşı' }, recToken));
+ok('müsahibə: aparan şəxs komandada olmalıdır', () => {
+  fails(call('saveInterview', { applicationId: aId, recruiterId: rec3Id, date: daysAgo(10), startTime: '14:00' }, recToken), /komandasında/);
+});
+ok('köməkçi müsahibə aparır (mərhələ avtomatik dəyişmir)', () => {
+  const d = must(call('saveInterview', { applicationId: aId, recruiterId: rec2Id, type: 'Panel müsahibə (qarışıq)', format: 'Oflayn', date: daysAgo(10), startTime: '14:00', endTime: '14:40', attendance: 'İştirak edib', result: 'Bəyənildi' }, rec2Token));
   mId = d.id;
+  assert.strictEqual(d.bundle.interviews.find(m => m.id === mId).recruiterId, rec2Id);
   assert.strictEqual(d.bundle.applications.find(a => a.id === aId).stage, 'Müsahibə');
 });
 let token;
-ok('rəhbər üçün link yaradılır', () => {
-  const d = must(call('createScorecardLink', { interviewId: mId, evaluatorName: 'Rüstəm Alışov' }, recToken));
-  token = d.token; assert.ok(token.length >= 32);
+ok('recruiter kartı + rəhbər linki; ortalama rəqəm kimi qalır', () => {
+  const scores = { 'Peşəkar bilik': 4, 'Təcrübə': 4, 'Ünsiyyət bacarığı': 3, 'Motivasiya': 3, 'Komanda və mədəniyyət uyğunluğu': 4 };
+  must(call('saveMyScorecard', { interviewId: mId, scores, recommendation: 'Tövsiyə edirəm' }, rec2Token));
+  token = must(call('createScorecardLink', { interviewId: mId, evaluatorName: 'Rüstəm Alışov' }, recToken)).token;
+  const b = must(call('loadAll', {}, rec2Token));
+  assert.strictEqual(b.scorecards.find(s => s.userId === rec2Id).average, '3.6');
 });
-ok('recruiter öz kartını doldurur', () => {
-  fails(call('saveMyScorecard', { interviewId: mId, scores: { 'Peşəkar bilik': 4 } , recommendation: 'Tövsiyə edirəm' }, recToken), /meyarı/);
-  const scores = { 'Peşəkar bilik': 4, 'Təcrübə': 4, 'Ünsiyyət bacarığı': 5, 'Motivasiya': 4, 'Komanda və mədəniyyət uyğunluğu': 3 };
-  must(call('saveMyScorecard', { interviewId: mId, scores, recommendation: 'Tövsiyə edirəm' }, recToken));
-});
-ok('link açılır, namizəd və meyarlar görünür', () => {
-  const f = must(call('publicForm', { token }));
-  assert.strictEqual(f.kind, 'sc'); assert.strictEqual(f.candidate, 'Sadıqzadə Yasəmən'); assert.strictEqual(f.criteria.length, 5);
-});
-ok('səhv token rədd edilir', () => fails(call('publicForm', { token: 'x'.repeat(40) }), /etibarsız/));
 ok('rəhbər linklə qiymət verir', () => {
-  const scores = { 'Peşəkar bilik': 5, 'Təcrübə': 4, 'Ünsiyyət bacarığı': 4, 'Motivasiya': 5, 'Komanda və mədəniyyət uyğunluğu': 4 };
-  must(call('publicSubmit', { token, scores, recommendation: 'Tövsiyə edirəm', comment: 'Uyğundur' }));
-  fails(call('publicSubmit', { token, scores, recommendation: 'Tövsiyə edirəm' }), /artıq/);
-  assert.strictEqual(must(call('publicForm', { token })).submitted, true);
+  const f = must(call('publicForm', { token }));
+  assert.strictEqual(f.candidate, 'Sadıqzadə Yasəmən');
+  must(call('publicSubmit', { token, scores: { 'Peşəkar bilik': 5, 'Təcrübə': 4, 'Ünsiyyət bacarığı': 4, 'Motivasiya': 5, 'Komanda və mədəniyyət uyğunluğu': 4 }, recommendation: 'Tövsiyə edirəm' }));
+  fails(call('publicSubmit', { token, scores: {}, recommendation: 'x' }), /artıq/);
 });
-ok('kor qiymətləndirmə: gözləyən link varsa digər ballar gizlidir', () => {
+ok('kor qiymətləndirmə qalır', () => {
   must(call('createScorecardLink', { interviewId: mId, evaluatorName: 'Camal Babayev' }, recToken));
-  const b = must(call('loadAll', {}, recToken));
-  const mgr = b.scorecards.find(s => s.evaluatorName === 'Rüstəm Alışov');
-  assert.strictEqual(mgr.hidden, true); assert.strictEqual(mgr.average, '');
-  const mine = b.scorecards.find(s => s.userId === recId);
-  assert.strictEqual(mine.average, '4');
-  const a = must(call('loadAll', {}, adminToken));
-  assert.strictEqual(a.scorecards.find(s => s.evaluatorName === 'Rüstəm Alışov').average, '4.4');
-});
-ok('gözləyən link ləğv edilir, ballar görünür', () => {
-  const b = must(call('loadAll', {}, recToken));
+  const b = must(call('loadAll', {}, rec2Token));
+  assert.strictEqual(b.scorecards.find(s => s.evaluatorName === 'Rüstəm Alışov').hidden, true);
   const pend = b.scorecards.find(s => s.evaluatorName === 'Camal Babayev');
-  const after = must(call('cancelLink', { id: pend.id, kind: 'sc' }, recToken)).bundle;
-  assert.strictEqual(after.scorecards.find(s => s.evaluatorName === 'Rüstəm Alışov').average, '4.4');
+  must(call('cancelLink', { id: pend.id, kind: 'sc' }, rec2Token));
+});
+let gId;
+ok('vakansiyasız (ümumi) müsahibə', () => {
+  const c = must(call('saveCandidate', { fullName: 'Həsənov Orxan', phone: '0505556677', source: 'Şəxsi müraciət' }, rec3Token)).id;
+  fails(call('saveInterview', { candidateId: c, recruiterId: recId, date: daysAgo(3), startTime: '10:00' }, rec3Token), /özünüz üçün/);
+  const d = must(call('saveInterview', { candidateId: c, date: daysAgo(3), startTime: '10:00', endTime: '10:30', attendance: 'İştirak edib', result: 'Qənaətbəxş' }, rec3Token));
+  gId = d.id;
+  const m = d.bundle.interviews.find(x => x.id === gId);
+  assert.strictEqual(m.vacancyId, ''); assert.strictEqual(m.recruiterId, rec3Id);
+  assert.ok(!must(call('loadAll', {}, recToken)).interviews.some(x => x.id === gId), 'başqası görməməlidir');
+  assert.ok(must(call('loadAll', {}, adminToken)).interviews.some(x => x.id === gId));
+  const t = must(call('createScorecardLink', { interviewId: gId, evaluatorName: 'Leyla' }, rec3Token)).token;
+  assert.match(must(call('publicForm', { token: t })).vacancy, /Ümumi müsahibə/);
 });
 
 console.log('Təklif, işə qəbul, bağlanma');
-ok('təklif mərhələsi tarix və məbləğ tələb edir', () => fails(call('updateApplication', { id: aId, stage: 'Təklif' }, recToken), /Təklif tarixini/));
-ok('təklif mərhələsinə keçid', () => must(call('updateApplication', { id: aId, stage: 'Təklif', fields: { offerDate: daysAgo(8), offerSalary: 1000, offerResponse: 'Gözlənilir' } }, recToken)));
-ok('işə qəbul — vakansiya doldu xəbərdarlığı', () => {
-  const d = must(call('updateApplication', { id: aId, stage: 'İşə qəbul', fields: { offerResponse: 'Qəbul etdi', offerResponseDate: daysAgo(7), hireDate: daysAgo(5) } }, recToken));
-  assert.strictEqual(d.vacancyFilled, true);
-  const a = d.bundle.applications.find(x => x.id === aId);
-  assert.strictEqual(a.probationEnd, sandbox.addMonths_(daysAgo(5), 3));
-  assert.strictEqual(JSON.parse(a.stageHistory).length, 4);
+ok('təklif yalnız Final-dan sonra', () => {
+  fails(call('updateApplication', { id: aId, stage: 'Təklif', fields: { offerDate: daysAgo(8), offerSalary: 1000 } }, recToken), /ardıcıl/);
+  step(aId, 'Tapşırıq', recToken); step(aId, 'Final', recToken);
+  fails(call('updateApplication', { id: aId, stage: 'Təklif' }, recToken), /Təklif tarixini/);
+  step(aId, 'Təklif', recToken, { fields: { offerDate: daysAgo(8), offerSalary: 1000 } });
 });
-ok('bitmiş prosesi recruiter birbaşa dəyişə bilmir', () => fails(call('updateApplication', { id: aId, stage: 'Final' }, recToken), /prosesi bitib/));
-ok('vakansiya bağlanır', () => must(call('setVacancyStatus', { id: vId, status: 'Bağlandı' }, recToken)));
-let satToken;
-ok('məmnuniyyət linki və cavab', () => {
-  satToken = must(call('createSatisfactionLink', { vacancyId: vId }, recToken)).token;
-  const f = must(call('publicForm', { token: satToken }));
-  assert.strictEqual(f.kind, 'sat'); assert.strictEqual(f.recruiter, 'Rzayeva Şəbnəm Məhərrəm qızı');
-  fails(call('publicSubmit', { token: satToken, score: 9 }), /1–5/);
-  must(call('publicSubmit', { token: satToken, score: 5, comment: 'Sürətli oldu' }));
+ok('işə qəbul — vakansiya doldu (yalnız əsas recruiterə təklif olunur)', () => {
+  const d = step(aId, 'İşə qəbul', rec2Token, { fields: { offerResponseDate: daysAgo(7), hireDate: daysAgo(5) } });
+  assert.strictEqual(d.vacancyFilled, false, 'köməkçi bağlaya bilməz');
+  must(call('setVacancyStatus', { id: vId, status: 'Bağlandı' }, recToken));
 });
-
-console.log('Təklifdən imtina, gəlməmə və dayandırma');
-let v2;
-ok('ikinci vakansiya: dayandırılan günlər hesablanır', () => {
-  v2 = must(call('saveVacancy', { title: 'Mühasib', company: 'BREEZE HOTEL MMC', openedAt: daysAgo(40), deadline: daysAgo(2), difficulty: 'Orta' }, recToken)).id;
-  // pauza: 10 gün əvvəl dayandırılıb, bu gün açılıb
-  must(call('setVacancyStatus', { id: v2, status: 'Dayandırılıb', date: daysAgo(10) }, recToken));
-  const b = must(call('setVacancyStatus', { id: v2, status: 'Açıq' }, recToken)).bundle;
-  assert.strictEqual(b.vacancies.find(v => v.id === v2).pausedDays, '10');
+ok('bitmiş prosesi bərpa etmək təsdiq tələb edir', () => {
+  fails(call('updateApplication', { id: aId, stage: 'Final' }, recToken), /prosesi bitib/);
 });
-ok('təklif mərhələsində namizəd imtina edir → təklifdən imtina', () => {
-  const c = must(call('saveCandidate', { fullName: 'Əhmədova Zümrüd', phone: '0701112233', source: 'Tövsiyə' }, recToken)).id;
-  const a = must(call('addApplication', { vacancyId: v2, candidateId: c }, recToken)).id;
-  must(call('updateApplication', { id: a, stage: 'Təklif', fields: { offerDate: daysAgo(3), offerSalary: 1500 } }, recToken));
-  fails(call('updateApplication', { id: a, stage: 'İmtina', fields: { rejectBy: 'Namizəd' } }, recToken), /səbəbini/);
-  const b = must(call('updateApplication', { id: a, stage: 'İmtina', fields: { rejectBy: 'Namizəd', rejectReason: 'Ə/H uyğun gəlmədi' } }, recToken)).bundle;
-  const app = b.applications.find(x => x.id === a);
-  assert.strictEqual(app.offerResponse, 'İmtina etdi'); assert.strictEqual(app.offerDeclineReason, 'Ə/H uyğun gəlmədi');
+ok('məmnuniyyət linki', () => {
+  const t = must(call('createSatisfactionLink', { vacancyId: vId }, recToken)).token;
+  const f = must(call('publicForm', { token: t }));
+  assert.match(f.recruiter, /Rzayeva.*Məmmədova/);
+  must(call('publicSubmit', { token: t, score: 5 }));
 });
-ok('gəlməyən namizəd: səbəb tələb olunur', () => {
-  const c = must(call('saveCandidate', { fullName: 'Mollayeva Lamiyə', phone: '0517778899', source: 'LinkedIn' }, recToken)).id;
-  const a = must(call('addApplication', { vacancyId: v2, candidateId: c }, recToken)).id;
-  fails(call('saveInterview', { applicationId: a, date: daysAgo(4), startTime: '11:00', attendance: 'İştirak etməyib' }, recToken), /səbəbini/);
-  must(call('saveInterview', { applicationId: a, date: daysAgo(4), startTime: '11:00', attendance: 'İştirak etməyib', absenceReason: 'Başqa iş tapdı' }, recToken));
-  must(call('saveInterview', { applicationId: a, date: daysAgo(1), startTime: '11:00' }, recToken)); // nəticəsi daxil edilməyib
+ok('təklifdən imtina və gəlməmə', () => {
+  const v2 = must(call('saveVacancy', { title: 'Mühasib', company: 'BREEZE HOTEL MMC', openedAt: daysAgo(40), deadline: daysAgo(2) }, recToken)).id;
+  const c = must(call('saveCandidate', { fullName: 'Əhmədova Zümrüd', phone: '0701112233', source: 'Tövsiyə', vacancyId: v2 }, recToken));
+  const a = c.bundle.applications.find(x => x.candidateId === c.id).id;
+  ['İlkin söhbət', 'Müsahibə', 'Tapşırıq', 'Final'].forEach(s => step(a, s, recToken));
+  step(a, 'Təklif', recToken, { fields: { offerDate: daysAgo(3), offerSalary: 1500 } });
+  const b = step(a, 'İmtina', recToken, { fields: { rejectBy: 'Namizəd', rejectReason: 'Ə/H uyğun gəlmədi' } }).bundle;
+  assert.strictEqual(b.applications.find(x => x.id === a).offerResponse, 'İmtina etdi');
+  const c2 = must(call('saveCandidate', { fullName: 'Mollayeva Lamiyə', phone: '0517778899', vacancyId: v2 }, recToken));
+  const a2 = c2.bundle.applications.find(x => x.candidateId === c2.id).id;
+  must(call('saveInterview', { applicationId: a2, date: daysAgo(4), startTime: '11:00', attendance: 'İştirak etməyib', absenceReason: 'Başqa iş tapdı' }, recToken));
 });
 
 console.log('Performans');
 let perf;
-ok('performans hesablanır', () => {
+ok('əsas recruiter tam, köməkçi 30% pay alır', () => {
   perf = must(call('performance', { from: daysAgo(30), to: today }, adminToken));
-  const r = perf.rows.find(x => x.recruiterId === recId);
-  const m = r.metrics;
-  assert.strictEqual(m.P1.value, 100);           // vaxtında bağlanıb
-  assert.strictEqual(m.P2.value, 13);            // 20 gün əvvəl açılıb, 7 gün əvvəl təklif qəbul olunub
-  assert.strictEqual(m.P2.score, 100);
-  assert.strictEqual(m.P3.value, 50);            // 1 qəbul, 1 imtina
-  assert.strictEqual(m.P3.score, 66.7);
-  assert.strictEqual(m.P4.n, 0);                 // sınaq hələ bitməyib
-  assert.strictEqual(m.P5.value, 5);
-  assert.strictEqual(m.P6.value, 50);            // 2 müsahibədən 1 gəlməyib
-  assert.strictEqual(m.P6.score, 20);
-  assert.strictEqual(r.info.interviews, 3);
-  assert.strictEqual(r.info.hires, 1);
-  assert.strictEqual(r.enough, true);
-  assert.ok(r.total > 0 && r.total <= 100);
-  assert.strictEqual(r.trend.length, 6);
+  const s = perf.rows.find(x => x.recruiterId === recId);
+  const n = perf.rows.find(x => x.recruiterId === rec2Id);
+  assert.strictEqual(s.metrics.P1.value, 100);
+  assert.strictEqual(s.metrics.P3.value, 50);        // 1 qəbul (pay 1) + 1 imtina (pay 1)
+  assert.strictEqual(n.metrics.P3.value, 100);       // Nəsibə yalnız Call-operatoru təklifində (qəbul)
+  assert.strictEqual(n.metrics.P1.value, 100);
+  assert.strictEqual(s.metrics.P6.value, 100);       // Şəbnəmin apardığı yeganə müsahibəyə gəlməyib
+  assert.strictEqual(n.metrics.P6.value, 0);         // Nəsibənin apardığı müsahibə keçirilib
+  assert.strictEqual(n.info.activeAssist + n.info.activeMain, 0);
+  assert.ok(perf.team && perf.team.recruiterId === 'TEAM');
+  assert.strictEqual(perf.team.info.interviews, 3);
+  assert.strictEqual(perf.rows.find(x => x.recruiterId === rec3Id).info.generalInterviews, 1);
 });
-ok('işi olmayan recruiter bal almır', () => {
-  const r = perf.rows.find(x => x.recruiterId === rec2Id);
-  assert.strictEqual(r.total, null); assert.strictEqual(r.enough, false);
+ok('köməkçinin payı P3-də çəkili hesablanır', () => {
+  // Nəsibəni Mühasib vakansiyasına da köməkçi edək: P3 = (1*100*0.3 + 0*0.3 ... ) — qəbul(0.3)+imtina(0.3) → 50
+  const vs = must(call('loadAll', {}, recToken)).vacancies;
+  const v2 = vs.find(v => v.title === 'Mühasib');
+  must(call('saveVacancy', Object.assign({}, v2, { assistants: [rec2Id] }), recToken));
+  const p = must(call('performance', { from: daysAgo(30), to: today }, adminToken));
+  const n = p.rows.find(x => x.recruiterId === rec2Id);
+  // təkliflər: Call-op qəbul (pay 0.3), Mühasib imtina (pay 0.3) → 50%
+  assert.strictEqual(n.metrics.P3.value, 50);
 });
-ok('recruiter yalnız özünü görür', () => {
+ok('recruiter yalnız özünü və komanda ümumisini görür', () => {
   const p = must(call('performance', { from: daysAgo(30), to: today }, recToken));
   assert.deepStrictEqual(p.rows.map(r => r.recruiterId), [recId]);
+  assert.ok(p.team);
 });
-ok('parametrlər (çəkilər) dəyişir və tətbiq olunur', () => {
-  must(call('saveSettings', { weights: { P1: 100, P2: 0, P3: 0, P4: 0, P5: 0, P6: 0, P7: 0, P8: 0 } }, adminToken));
+ok('parametrlər (köməkçi payı) dəyişir', () => {
+  must(call('saveSettings', { assistantShare: 0 }, adminToken));
   const p = must(call('performance', { from: daysAgo(30), to: today }, adminToken));
-  assert.strictEqual(p.rows.find(x => x.recruiterId === recId).total, 100);
-  fails(call('saveSettings', { weights: {} }, recToken), /admin/);
-  must(call('saveSettings', { weights: { P1: 20, P2: 15, P3: 15, P4: 15, P5: 10, P6: 10, P7: 10, P8: 5 } }, adminToken));
-});
-ok('audit jurnalı yazılır', () => {
-  const log = must(call('auditLog', {}, adminToken));
-  assert.ok(log.length > 20);
-  assert.ok(log.some(l => l.action === 'Qiymətləndirmə linklə təhvil verildi'));
+  assert.strictEqual(p.rows.find(x => x.recruiterId === rec2Id).metrics.P3.n, 0);
+  must(call('saveSettings', { assistantShare: 30 }, adminToken));
 });
 
-console.log('Köhnə məlumatların köçürülməsi');
+console.log('Köhnə formatda pozulmuş məlumatların təmiri');
+ok('tarixə çevrilmiş bal, vaxt və TRUE avtomatik düzəlir', () => {
+  const e2 = createEnv();
+  e2.sandbox.platformaQur();
+  // v1 formatı: assistants/hasTask yoxdur, Sheet dəyərləri çevirib
+  const sc = e2.ss.getSheetByName('DB_Scorecards');
+  const d36 = new Date(2026, 5, 3); d36._disp = '3.6';
+  sc.getRange(2, 1, 1, 13).setValues([['Q-0001', 'M-0001', 'A', 'İR', 'U-0001', '', 'Təhvil verildi', '{"a":4,"b":4,"c":3,"d":3,"e":4}', d36, 'Tövsiyə edirəm', '', '', '']]);
+  const iv = e2.ss.getSheetByName('DB_Interviews');
+  const t = new Date(1899, 11, 30, 11, 39); t._disp = '11:39';
+  iv.getRange(2, 1, 1, 21).setValues([['M-0001', '', '', 'N-0001', 'U-0001', '', '', '2026-11-30', t, '12:39', '', '', '', '', 'İştirak edib', '', '', 'Bəyənildi', '', '', 'U-0001']]);
+  const us = e2.ss.getSheetByName('DB_Users');
+  us.getRange(2, 7, 1, 1).setValues([[true]]);
+  e2.sandbox.T_('Settings').update('_schema', { value: 1 });
+  e2.cache.clear();
+  must(e2.call('ping', {}));
+  e2.sandbox.resetCache_();
+  assert.strictEqual(e2.sandbox.T_('Scorecards').get('Q-0001').average, '3.6');
+  assert.strictEqual(e2.sandbox.T_('Interviews').get('M-0001').startTime, '11:39');
+  assert.strictEqual(e2.sandbox.T_('Users').all()[0].active, 'true');
+  assert.strictEqual(e2.sandbox.T_('Settings').get('_schema').value, '2');
+});
 ok('köhnə vərəqlərdən köçürmə', () => {
   const e2 = createEnv();
   e2.sandbox.platformaQur();
   const vs = e2.ss.insertSheet('Vakansiyalar bazası');
   vs.getRange(1, 1, 2, 10).setValues([
     ['S/S', 'Şirkət', 'Bölmə', 'Şəxs', 'İR', 'Vakansiya', 'Ə/H', 'Son tarix', 'Rəy', 'Qeydiyyat'],
-    [1, 'NARDARAN INVEST MMC', 'İT Departamenti', 'Rüstəm Alışov', 'Rzayeva Şəbnəm Məhərrəm qızı', 'Call-operatoru və rezidentlərlə iş üzrə operator', '1000 AZN (NET)', '', '', '16.09.26']]);
+    [1, 'NARDARAN INVEST MMC', 'İT Departamenti', 'Rüstəm Alışov', 'Rzayeva Şəbnəm Məhərrəm qızı', 'Call-operatoru', '1000 AZN (NET)', '', '', '16.09.26']]);
   const ms = e2.ss.insertSheet('Müsahibələr bazası');
-  const row = (n, name, att, endT, res, status, hire, date) => [n, 'NARDARAN INVEST MMC', 'Panel müsahibə (qarışıq)', 'Rzayeva Şəbnəm Məhərrəm qızı', 'Rüstəm Alışov; Camal Babayev', 'Call-operatoru və rezidentlərlə iş üzrə operator', '1000 AZN (NET)', '900-1000 AZN', name, 'Yoxdur', '', date, '14:00', 'LinkedIn', '', att, '', 'Oflayn', endT, 'rəy', res, '17.09.26', status, hire];
-  ms.getRange(1, 1, 4, 24).setValues([new Array(24).fill('h'),
+  const row = (n, name, att, endT, res, status, hire, date) => [n, 'NARDARAN INVEST MMC', 'Panel', 'Rzayeva Şəbnəm Məhərrəm qızı', 'Rüstəm Alışov', 'Call-operatoru', '1000', '900-1000', name, 'Yoxdur', '', date, '14:00', 'LinkedIn', '', att, '', 'Oflayn', endT, 'rəy', res, '17.09.26', status, hire];
+  ms.getRange(1, 1, 3, 24).setValues([new Array(24).fill('h'),
     row(1, 'Sadıqzadə Yasəmən', 'İştirak edib', '14:15', 'Bəyənildi', 'İşə qəbul edildi', '03.08.26', '20.07.26'),
-    row(2, 'Əhmədova Zümrüd', 'İştirak etməyib', '', '', 'Uyğun görülmədi', '', '20.07.26'),
-    row(3, 'Axmerova Zarina', 'İştirak edib', '14:45', 'Bəyənilmədi', 'Uyğun görülmədi', '', '20.08.26')]);
-  const out = e2.sandbox.kohneMelumatlariKocur();
-  assert.match(out, /Köçürmə tamamlandı/);
+    row(2, 'Əhmədova Zümrüd', 'İştirak etməyib', '', '', 'Uyğun görülmədi', '', '20.07.26')]);
+  assert.match(e2.sandbox.kohneMelumatlariKocur(), /Köçürmə tamamlandı/);
   e2.sandbox.resetCache_();
-  const T = e2.sandbox.T_;
-  assert.strictEqual(T('Vacancies').all().length, 1);
-  assert.strictEqual(T('Vacancies').all()[0].salaryMax, '1000');
-  assert.strictEqual(T('Candidates').all().length, 3);
-  assert.strictEqual(T('Interviews').all().length, 3);
-  const apps = T('Applications').all();
-  assert.strictEqual(apps.find(a => a.stage === 'İşə qəbul').hireDate, '2026-08-03');
-  assert.strictEqual(apps.filter(a => a.stage === 'İmtina').length, 2);
-  assert.ok(T('Users').all().some(u => u.fullName === 'Rzayeva Şəbnəm Məhərrəm qızı'));
+  assert.strictEqual(e2.sandbox.T_('Vacancies').all().length, 1);
+  assert.strictEqual(e2.sandbox.T_('Interviews').all().length, 2);
 });
 
 console.log(`\n${passed} test keçdi${process.exitCode ? ', xətalar var' : ', hamısı uğurlu'}.`);

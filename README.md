@@ -89,6 +89,8 @@ Dövrdə məlumatı olmayan göstəricinin çəkisi digərlərinə bölünür. M
 
 ## Yeniləmə
 
+- Baza strukturu yeni versiyada avtomatik yenilənir (ilk sorğuda) — heç bir funksiyanı əl ilə işə salmaq lazım deyil.
+
 - **Arxa tərəf** (`Platforma.gs`) dəyişəndə: kodu Apps Script-də yeniləyin → **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**. Bu halda URL dəyişmir.
 - **Sayt** (HTML, JS, CSS) dəyişəndə: GitHub-a push etmək kifayətdir.
 - Admin parolu unudulubsa: Apps Script-də `adminParolunuSifirla` funksiyasını işə salın.
@@ -96,8 +98,8 @@ Dövrdə məlumatı olmayan göstəricinin çəkisi digərlərinə bölünür. M
 ## Testlər (developer üçün)
 
 ```bash
-node tests/backend.test.js      # arxa tərəfin 45 avtomatik testi (Sheet simulyasiyası ilə)
-node tests/server.js            # lokal sınaq: http://localhost:8080/?api=/api  (admin / Admin2026)
+node tests/backend.test.js      # arxa tərəfin avtomatik testləri (Sheet simulyasiyası ilə)
+node tests/server.js            # lokal sınaq: http://localhost:8080/?api=/api  (admin / Admin2026; sebnem / Test2026)
 python3 tests/ui_test.py        # brauzer testi (Playwright)
 ```
 

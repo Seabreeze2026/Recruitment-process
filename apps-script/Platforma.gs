@@ -1,25 +1,28 @@
 /**
- * İŞƏ QƏBUL PLATFORMASI — Google Apps Script API
- * ------------------------------------------------
+ * İŞƏ QƏBUL PLATFORMASI — Google Apps Script API (v2)
+ * ----------------------------------------------------
  * Bu fayl Google Sheet-ə bağlı Apps Script layihəsinə əlavə olunur.
  * Web interfeys (GitHub Pages) bu API-yə POST sorğuları göndərir.
  *
- * İlk quraşdırma: redaktorda `platformaQur` funksiyasını bir dəfə işə salın.
- * Köhnə məlumatları köçürmək üçün: `kohneMelumatlariKocur` funksiyası.
+ * Yeniləmə: kodu yapışdırın → Save → Deploy → Manage deployments → ✏️ → New version.
+ * Baza strukturu ilk sorğuda avtomatik yenilənir, heç nə işə salmaq lazım deyil.
  */
 
 var APP = {
-  SESSION_SECONDS: 6 * 60 * 60, // 6 saat
-  LOCK_AFTER: 5,                // neçə səhv cəhddən sonra bloklansın
+  SCHEMA_VERSION: 2,
+  SESSION_HOURS: 12,            // "Məni xatırla" seçilməyəndə
+  REMEMBER_DAYS: 30,            // "Məni xatırla" seçiləndə
+  LOCK_AFTER: 5,
   LOCK_MINUTES: 15,
   HASH_ROUNDS: 300,
-  LINK_DAYS: 30,                // rəhbər linkinin etibarlılıq müddəti
+  LINK_DAYS: 30,
   PREFIX: 'DB_'
 };
 
 var SCHEMA = {
-  Users: ['id', 'username', 'fullName', 'role', 'salt', 'hash', 'active', 'mustChange', 'failedCount', 'lockedUntil', 'createdAt'],
-  Vacancies: ['id', 'company', 'department', 'hiringManager', 'recruiterId', 'title', 'headcount', 'salaryMin', 'salaryMax', 'difficulty', 'priority', 'minScore', 'openedAt', 'deadline', 'status', 'pausedSince', 'pausedDays', 'closedAt', 'note', 'createdAt', 'createdBy', 'updatedAt'],
+  Users: ['id', 'username', 'fullName', 'role', 'salt', 'hash', 'active', 'mustChange', 'failedCount', 'lockedUntil', 'createdAt', 'tokensValidAfter'],
+  Sessions: ['tokenHash', 'userId', 'expiresAt', 'createdAt', 'remember'],
+  Vacancies: ['id', 'company', 'department', 'hiringManager', 'recruiterId', 'title', 'headcount', 'salaryMin', 'salaryMax', 'difficulty', 'priority', 'minScore', 'openedAt', 'deadline', 'status', 'pausedSince', 'pausedDays', 'closedAt', 'note', 'createdAt', 'createdBy', 'updatedAt', 'assistants', 'hasTask'],
   Candidates: ['id', 'fullName', 'phone', 'email', 'cvUrl', 'source', 'sourceNote', 'salaryExpectation', 'note', 'createdAt', 'createdBy'],
   Applications: ['id', 'vacancyId', 'candidateId', 'recruiterId', 'stage', 'stageChangedAt', 'stageHistory', 'rejectBy', 'rejectReason', 'offerDate', 'offerSalary', 'offerResponse', 'offerResponseDate', 'offerDeclineReason', 'hireDate', 'probationEnd', 'probationResult', 'probationNote', 'createdAt', 'updatedAt'],
   Interviews: ['id', 'applicationId', 'vacancyId', 'candidateId', 'recruiterId', 'type', 'format', 'date', 'startTime', 'endTime', 'participantsHR', 'participantsManagers', 'taskType', 'taskResult', 'attendance', 'absenceReason', 'comment', 'result', 'createdAt', 'resultEnteredAt', 'createdBy'],
@@ -32,9 +35,11 @@ var SCHEMA = {
 var ID_PREFIX = { Vacancies: 'V', Candidates: 'N', Applications: 'A', Interviews: 'M', Scorecards: 'Q', Satisfaction: 'R', Users: 'U' };
 
 var STAGES = ['Müraciət', 'İlkin söhbət', 'Müsahibə', 'Tapşırıq', 'Final', 'Təklif', 'İşə qəbul', 'İmtina'];
+var CLOSED_STAGES = ['İşə qəbul', 'İmtina'];
 var VACANCY_STATUSES = ['Açıq', 'Dayandırılıb', 'Bağlandı', 'Ləğv edildi'];
 var SUBMITTED = 'Təhvil verildi';
 var PENDING = 'Gözlənilir';
+var RECOMMENDATIONS = ['Tövsiyə edirəm', 'Tərəddüd edirəm', 'Tövsiyə etmirəm'];
 
 function defaultSettings_() {
   return {
@@ -55,6 +60,7 @@ function defaultSettings_() {
     probationMonths: 3,
     timelyEntryDays: 1,
     minInterviews: 3,
+    assistantShare: 30,
     weights: { P1: 20, P2: 15, P3: 15, P4: 15, P5: 10, P6: 10, P7: 10, P8: 5 },
     targets: { P1: 90, P3: 75, P4: 90, P5: 4.5, P6: 10, P7: 95, P8: 90 }
   };
@@ -63,13 +69,14 @@ function defaultSettings_() {
 /* ======================= HTTP GİRİŞ NÖQTƏLƏRİ ======================= */
 
 function doGet() {
-  return json_({ ok: true, data: { service: 'recruitment-process', time: nowIso_() } });
+  return json_({ ok: true, data: { service: 'recruitment-process', version: APP.SCHEMA_VERSION, time: nowIso_() } });
 }
 
 function doPost(e) {
   var res;
   try {
     var req = JSON.parse(e.postData.contents || '{}');
+    ensureSchema_();
     res = { ok: true, data: route_(req) };
   } catch (err) {
     res = { ok: false, error: (err && err.message) ? err.message : String(err) };
@@ -83,6 +90,7 @@ function json_(obj) {
 
 var PUBLIC_ACTIONS = {
   ping: function () { return { time: nowIso_() }; },
+  loginOptions: loginOptions_,
   login: login_,
   publicForm: publicForm_,
   publicSubmit: publicSubmit_
@@ -92,11 +100,11 @@ var READ_ACTIONS = {
   loadAll: function (ctx) { return bundle_(ctx); },
   performance: performanceAction_,
   me: function (ctx) { return publicUser_(ctx.user); },
-  logout: logout_,
   auditLog: auditLog_
 };
 
 var WRITE_ACTIONS = {
+  logout: logout_,
   changePassword: changePassword_,
   saveVacancy: saveVacancy_,
   setVacancyStatus: setVacancyStatus_,
@@ -126,12 +134,12 @@ function route_(req) {
   ctx.token = req.token;
   if (READ_ACTIONS[action]) return READ_ACTIONS[action](ctx, data);
   if (WRITE_ACTIONS[action]) {
-    if (ctx.user.mustChange === 'true' && action !== 'changePassword') {
+    if (ctx.user.mustChange === 'true' && action !== 'changePassword' && action !== 'logout') {
       throw new Error('Əvvəlcə parolunuzu dəyişməlisiniz.');
     }
     return withLockIf_(true, function () {
       resetCache_();
-      ctx.user = T_('Users').get(ctx.user.id); // təzə məlumat
+      ctx.user = T_('Users').get(ctx.user.id);
       var out = WRITE_ACTIONS[action](ctx, data);
       return out === undefined ? { bundle: bundle_(ctx) } : out;
     });
@@ -150,28 +158,33 @@ function withLockIf_(needLock, fn) {
 
 var _tables = {};
 function resetCache_() { _tables = {}; }
-
 function ss_() { return SpreadsheetApp.getActiveSpreadsheet(); }
 
-function sheet_(name) {
+function sheet_(name, create) {
   var sh = ss_().getSheetByName(APP.PREFIX + name);
+  if (!sh && create) sh = ss_().insertSheet(APP.PREFIX + name);
   if (!sh) throw new Error('Baza vərəqi tapılmadı: ' + APP.PREFIX + name + '. Əvvəlcə "platformaQur" funksiyasını işə salın.');
+  var need = SCHEMA[name].length;
+  if (sh.getMaxColumns() < need) sh.insertColumnsAfter(sh.getMaxColumns(), need - sh.getMaxColumns());
   return sh;
 }
 
-function cellToString_(v) {
-  if (v === null || v === undefined) return '';
-  if (Object.prototype.toString.call(v) === '[object Date]') {
-    return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd');
-  }
+/**
+ * Hücrəni mətnə çevirir. Google Sheet bəzi dəyərləri özü çevirir (3.6 → tarix, 11:39 → vaxt, true → TRUE),
+ * ona görə tarix/vaxt tipli hücrələrdə ekranda göstərilən mətn götürülür.
+ */
+function normCell_(v, disp) {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (Object.prototype.toString.call(v) === '[object Date]') return String(disp === undefined ? v : disp);
   return String(v);
 }
 
-function safeCell_(v) {
+/** Yazılan hər dəyər apostrofla mətn kimi saxlanılır — Sheet onu çevirmir və formula kimi işlətmir. */
+function textCell_(v) {
   if (v === null || v === undefined) return '';
   var s = String(v);
-  if (/^[=+\-@]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; // formula inyeksiyasının qarşısı
-  return s;
+  return s === '' ? '' : "'" + s;
 }
 
 function T_(name) {
@@ -181,10 +194,12 @@ function T_(name) {
   var last = sh.getLastRow();
   var rows = [];
   if (last > 1) {
-    var values = sh.getRange(2, 1, last - 1, cols.length).getValues();
+    var rng = sh.getRange(2, 1, last - 1, cols.length);
+    var values = rng.getValues();
+    var disp = rng.getDisplayValues();
     for (var i = 0; i < values.length; i++) {
       var o = { _row: i + 2 };
-      for (var j = 0; j < cols.length; j++) o[cols[j]] = cellToString_(values[i][j]);
+      for (var j = 0; j < cols.length; j++) o[cols[j]] = normCell_(values[i][j], disp[i][j]);
       if (o[cols[0]] !== '') rows.push(o);
     }
   }
@@ -207,10 +222,9 @@ function T_(name) {
       return p + '-' + ('0000' + (max + 1)).slice(-Math.max(4, String(max + 1).length));
     },
     insert: function (obj) {
-      var rowVals = cols.map(function (c) { return safeCell_(obj[c]); });
-      sh.appendRow(rowVals);
+      sh.appendRow(cols.map(function (c) { return textCell_(obj[c]); }));
       var o = { _row: sh.getLastRow() };
-      cols.forEach(function (c, idx) { o[c] = String(obj[c] === undefined || obj[c] === null ? '' : obj[c]); });
+      cols.forEach(function (c) { o[c] = String(obj[c] === undefined || obj[c] === null ? '' : obj[c]); });
       rows.push(o);
       return o;
     },
@@ -220,13 +234,21 @@ function T_(name) {
       Object.keys(patch).forEach(function (k) {
         if (cols.indexOf(k) >= 0 && k !== cols[0]) r[k] = patch[k] === undefined || patch[k] === null ? '' : String(patch[k]);
       });
-      sh.getRange(r._row, 1, 1, cols.length).setValues([cols.map(function (c) { return safeCell_(r[c]); })]);
+      sh.getRange(r._row, 1, 1, cols.length).setValues([cols.map(function (c) { return textCell_(r[c]); })]);
       return r;
     },
     remove: function (id) {
       var r = t.get(id);
       if (!r) return;
       sh.deleteRow(r._row);
+      resetCache_();
+    },
+    rewrite: function (list) {
+      // bütün cədvəli təmiz mətn kimi yenidən yazır
+      sh.getRange(1, 1, 1, cols.length).setValues([cols]);
+      var lastRow = sh.getLastRow();
+      if (lastRow > 1) sh.getRange(2, 1, lastRow - 1, cols.length).clearContent();
+      if (list.length) sh.getRange(2, 1, list.length, cols.length).setValues(list.map(function (r) { return cols.map(function (c) { return textCell_(r[c]); }); }));
       resetCache_();
     }
   };
@@ -241,12 +263,61 @@ function strip_(row) {
   return o;
 }
 
+/* ======================= AVTOMATİK YENİLƏMƏ ======================= */
+
+function ensureSchema_() {
+  var cache = CacheService.getScriptCache();
+  if (cache.get('schema_v') === String(APP.SCHEMA_VERSION)) return;
+  withLockIf_(true, function () {
+    resetCache_();
+    var cur = 0;
+    var st = ss_().getSheetByName(APP.PREFIX + 'Settings');
+    if (st) {
+      var row = T_('Settings').get('_schema');
+      cur = row ? parseInt(row.value, 10) || 0 : 0;
+    }
+    if (cur < APP.SCHEMA_VERSION) upgradeSchema_();
+    cache.put('schema_v', String(APP.SCHEMA_VERSION), 21600);
+  });
+}
+
+function upgradeSchema_() {
+  Object.keys(SCHEMA).forEach(function (name) { sheet_(name, true); });
+  resetCache_();
+  Object.keys(SCHEMA).forEach(function (name) {
+    var rows = T_(name).all().map(strip_);
+    if (name === 'Scorecards') {
+      rows.forEach(function (r) {
+        try {
+          var sc = JSON.parse(r.scores || '{}'), sum = 0, n = 0;
+          Object.keys(sc).forEach(function (k) { sum += +sc[k]; n++; });
+          if (n) r.average = Math.round(sum / n * 100) / 100;
+        } catch (e) { /* */ }
+      });
+    }
+    if (name === 'Interviews') {
+      rows.forEach(function (r) {
+        ['startTime', 'endTime'].forEach(function (k) {
+          var m = String(r[k] || '').match(/(\d{1,2}):(\d{2})/);
+          r[k] = m ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
+        });
+      });
+    }
+    if (name === 'Vacancies') rows.forEach(function (r) { if (r.hasTask === '') r.hasTask = 'true'; if (r.assistants === '') r.assistants = '[]'; });
+    T_(name).rewrite(rows);
+  });
+  var s = T_('Settings');
+  if (s.get('_schema')) s.update('_schema', { value: APP.SCHEMA_VERSION }); else s.insert({ key: '_schema', value: APP.SCHEMA_VERSION });
+  resetCache_();
+}
+
 /* ======================= TƏNZİMLƏMƏLƏR ======================= */
 
 function getSettings_() {
   var s = defaultSettings_();
   T_('Settings').all().forEach(function (r) {
-    try { s[r.key] = JSON.parse(r.value); } catch (e) { /* keçərsiz dəyər — default qalır */ }
+    if (r.key.charAt(0) === '_') return;
+    try { s[r.key] = JSON.parse(r.value); } catch (e) { /* default qalır */ }
   });
   return s;
 }
@@ -258,8 +329,7 @@ function saveSettings_(ctx, data) {
   Object.keys(data || {}).forEach(function (k) {
     if (allowed.indexOf(k) < 0) return;
     var val = JSON.stringify(data[k]);
-    var row = t.get(k);
-    if (row) t.update(k, { value: val }); else t.insert({ key: k, value: val });
+    if (t.get(k)) t.update(k, { value: val }); else t.insert({ key: k, value: val });
   });
   audit_(ctx, 'Parametrlər dəyişdi', 'Settings', '', Object.keys(data || {}).join(', '));
 }
@@ -267,11 +337,10 @@ function saveSettings_(ctx, data) {
 /* ======================= TARİX KÖMƏKÇİLƏRİ ======================= */
 
 function nowIso_() { return new Date().toISOString(); }
-function todayStr_() { return Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd'); }
 function tz_() { try { return Session.getScriptTimeZone() || 'Asia/Baku'; } catch (e) { return 'Asia/Baku'; } }
+function todayStr_() { return Utilities.formatDate(new Date(), tz_(), 'yyyy-MM-dd'); }
 function isDate_(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')); }
 function toDay_(s) {
-  // ISO tarix və ya timestamp-dan yerli günü çıxarır
   if (!s) return '';
   s = String(s);
   if (isDate_(s)) return s;
@@ -296,28 +365,22 @@ function addMonths_(a, n) {
   return y + '-' + ('0' + (m + 1)).slice(-2) + '-' + ('0' + Math.min(d, last)).slice(-2);
 }
 function inRange_(d, from, to) { return isDate_(d) && d >= from && d <= to; }
-function minutesOf_(t) {
-  var m = String(t || '').match(/^(\d{1,2}):(\d{2})/);
-  return m ? (+m[1]) * 60 + (+m[2]) : null;
-}
+function minutesOf_(t) { var m = String(t || '').match(/^(\d{1,2}):(\d{2})/); return m ? (+m[1]) * 60 + (+m[2]) : null; }
 function num_(v) { var n = parseFloat(String(v).replace(',', '.')); return isNaN(n) ? null : n; }
+function parseList_(s) { try { var a = JSON.parse(s || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
 
 /* ======================= AUTENTİFİKASİYA ======================= */
 
 function bytesToHex_(bytes) {
   return bytes.map(function (b) { var v = b < 0 ? b + 256 : b; return ('0' + v.toString(16)).slice(-2); }).join('');
 }
-
+function sha256_(s) { return bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)); }
 function hash_(password, salt) {
   var h = salt + '|' + password;
-  for (var i = 0; i < APP.HASH_ROUNDS; i++) {
-    h = bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h + salt, Utilities.Charset.UTF_8));
-  }
+  for (var i = 0; i < APP.HASH_ROUNDS; i++) h = sha256_(h + salt);
   return h;
 }
-
 function newSalt_() { return Utilities.getUuid().replace(/-/g, ''); }
-
 function randomPassword_() {
   var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
   var raw = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
@@ -325,11 +388,18 @@ function randomPassword_() {
   for (var i = 0; i < 10; i++) out += chars[parseInt(raw.substr(i * 2, 2), 16) % chars.length];
   return out;
 }
-
 function validatePassword_(pw) {
   pw = String(pw || '');
   if (pw.length < 8) throw new Error('Parol ən azı 8 simvol olmalıdır.');
   if (!/[0-9]/.test(pw) || !/[A-Za-zƏəÖöÜüĞğİıŞşÇç]/.test(pw)) throw new Error('Parolda həm hərf, həm rəqəm olmalıdır.');
+}
+
+function loginOptions_() {
+  return {
+    recruiters: T_('Users').all().filter(function (u) { return u.active === 'true' && u.role !== 'admin'; })
+      .map(function (u) { return { username: u.username, fullName: u.fullName }; })
+      .sort(function (a, b) { return a.fullName.localeCompare(b.fullName); })
+  };
 }
 
 function login_(data) {
@@ -340,55 +410,88 @@ function login_(data) {
   var u = t.find(function (r) { return r.username.toLowerCase() === username; });
   var generic = 'İstifadəçi adı və ya parol səhvdir.';
   if (!u || u.active !== 'true') throw new Error(generic);
+  if (data.asAdmin === true && u.role !== 'admin') throw new Error('Bu hesab admin deyil. "Recruiter" bölməsindən daxil olun.');
   if (u.lockedUntil && new Date(u.lockedUntil) > new Date()) {
     throw new Error('Çox sayda səhv cəhd. Hesab ' + APP.LOCK_MINUTES + ' dəqiqəlik bloklanıb.');
   }
   if (hash_(password, u.salt) !== u.hash) {
     var fc = (parseInt(u.failedCount, 10) || 0) + 1;
     var patch = { failedCount: fc };
-    if (fc >= APP.LOCK_AFTER) {
-      patch.failedCount = 0;
-      patch.lockedUntil = new Date(Date.now() + APP.LOCK_MINUTES * 60000).toISOString();
-    }
+    if (fc >= APP.LOCK_AFTER) { patch.failedCount = 0; patch.lockedUntil = new Date(Date.now() + APP.LOCK_MINUTES * 60000).toISOString(); }
     t.update(u.id, patch);
     throw new Error(generic);
   }
   t.update(u.id, { failedCount: 0, lockedUntil: '' });
-  var token = Utilities.getUuid() + Utilities.getUuid().replace(/-/g, '');
-  CacheService.getScriptCache().put('s_' + token, u.id, APP.SESSION_SECONDS);
-  audit_({ user: u }, 'Sistemə giriş', 'Users', u.id, '');
-  return { token: token, user: publicUser_(u) };
+  var remember = data.remember === true;
+  var ttlMs = remember ? APP.REMEMBER_DAYS * 86400000 : APP.SESSION_HOURS * 3600000;
+  var token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  var created = nowIso_();
+  var sess = T_('Sessions');
+  // vaxtı keçmiş sessiyaları təmizlə
+  var now = Date.now();
+  var expired = sess.all().filter(function (r) { return new Date(r.expiresAt).getTime() < now; });
+  if (expired.length > 20) sess.rewrite(sess.all().filter(function (r) { return new Date(r.expiresAt).getTime() >= now; }).map(strip_));
+  T_('Sessions').insert({ tokenHash: sha256_(token), userId: u.id, expiresAt: new Date(now + ttlMs).toISOString(), createdAt: created, remember: remember ? 'true' : 'false' });
+  CacheService.getScriptCache().put('s_' + sha256_(token), JSON.stringify({ uid: u.id, created: created, exp: now + ttlMs }), Math.min(21600, Math.floor(ttlMs / 1000)));
+  audit_({ user: u }, 'Sistemə giriş', 'Users', u.id, remember ? 'Məni xatırla' : '');
+  return { token: token, user: publicUser_(u), expiresAt: new Date(now + ttlMs).toISOString() };
 }
 
 function auth_(token) {
-  if (!token) throw new Error('AUTH: Sessiya bitib, yenidən daxil olun.');
+  var fail = 'AUTH: Sessiya bitib, yenidən daxil olun.';
+  if (!token) throw new Error(fail);
+  var th = sha256_(String(token));
   var cache = CacheService.getScriptCache();
-  var uid = cache.get('s_' + token);
-  if (!uid) throw new Error('AUTH: Sessiya bitib, yenidən daxil olun.');
-  var u = T_('Users').get(uid);
+  var info = null;
+  var raw = cache.get('s_' + th);
+  if (raw) { try { info = JSON.parse(raw); } catch (e) { info = null; } }
+  if (!info) {
+    var s = T_('Sessions').find(function (r) { return r.tokenHash === th; });
+    if (!s) throw new Error(fail);
+    info = { uid: s.userId, created: s.createdAt, exp: new Date(s.expiresAt).getTime() };
+    var left = Math.floor((info.exp - Date.now()) / 1000);
+    if (left > 0) cache.put('s_' + th, JSON.stringify(info), Math.min(21600, left));
+  }
+  if (!(info.exp > Date.now())) throw new Error(fail);
+  var u = T_('Users').get(info.uid);
   if (!u || u.active !== 'true') throw new Error('AUTH: Hesab deaktivdir.');
-  cache.put('s_' + token, uid, APP.SESSION_SECONDS); // sessiyanı uzat
+  if (u.tokensValidAfter && info.created < u.tokensValidAfter) throw new Error(fail);
   return { user: u };
 }
 
 function logout_(ctx) {
-  CacheService.getScriptCache().remove('s_' + ctx.token);
+  var th = sha256_(String(ctx.token));
+  CacheService.getScriptCache().remove('s_' + th);
+  var s = T_('Sessions').find(function (r) { return r.tokenHash === th; });
+  if (s) T_('Sessions').remove(s.tokenHash);
   return { ok: true };
 }
 
 function publicUser_(u) {
   return { id: u.id, username: u.username, fullName: u.fullName, role: u.role, active: u.active === 'true', mustChange: u.mustChange === 'true' };
 }
-
 function isAdmin_(ctx) { return ctx.user && ctx.user.role === 'admin'; }
 function requireAdmin_(ctx) { if (!isAdmin_(ctx)) throw new Error('Bu əməliyyat yalnız admin üçündür.'); }
+
+function setPassword_(userId, pw, mustChange) {
+  var salt = newSalt_();
+  T_('Users').update(userId, { salt: salt, hash: hash_(pw, salt), mustChange: mustChange ? 'true' : 'false', failedCount: 0, lockedUntil: '', tokensValidAfter: nowIso_() });
+}
 
 function changePassword_(ctx, data) {
   var u = ctx.user;
   if (hash_(String(data.oldPassword || ''), u.salt) !== u.hash) throw new Error('Cari parol səhvdir.');
   validatePassword_(data.newPassword);
   var salt = newSalt_();
-  T_('Users').update(u.id, { salt: salt, hash: hash_(data.newPassword, salt), mustChange: 'false' });
+  // cari sessiya qalır, digər cihazlardakı sessiyalar bağlanır
+  var th = sha256_(String(ctx.token));
+  var sess = T_('Sessions').find(function (r) { return r.tokenHash === th; });
+  T_('Users').update(u.id, { salt: salt, hash: hash_(data.newPassword, salt), mustChange: 'false', tokensValidAfter: nowIso_() });
+  if (sess) {
+    var created = nowIso_();
+    T_('Sessions').update(sess.tokenHash, { createdAt: created });
+    CacheService.getScriptCache().put('s_' + th, JSON.stringify({ uid: u.id, created: created, exp: new Date(sess.expiresAt).getTime() }), 21600);
+  }
   audit_(ctx, 'Parol dəyişdi', 'Users', u.id, '');
   ctx.user = T_('Users').get(u.id);
 }
@@ -405,14 +508,17 @@ function saveUser_(ctx, data) {
   if (dup) throw new Error('Bu istifadəçi adı artıq mövcuddur.');
   if (data.id) {
     if (data.id === ctx.user.id && (role !== 'admin' || data.active === false)) throw new Error('Öz admin hüququnuzu və ya hesabınızı deaktiv edə bilməzsiniz.');
-    t.update(data.id, { username: username, fullName: fullName, role: role, active: data.active === false ? 'false' : 'true' });
+    var patch = { username: username, fullName: fullName, role: role, active: data.active === false ? 'false' : 'true' };
+    if (data.active === false) patch.tokensValidAfter = nowIso_();
+    t.update(data.id, patch);
     audit_(ctx, 'İstifadəçi dəyişdi', 'Users', data.id, fullName);
     return { bundle: bundle_(ctx) };
   }
-  var pw = randomPassword_();
+  var pw = data.password ? String(data.password) : randomPassword_();
+  if (data.password) validatePassword_(pw);
   var salt = newSalt_();
   var id = t.nextId();
-  t.insert({ id: id, username: username, fullName: fullName, role: role, salt: salt, hash: hash_(pw, salt), active: 'true', mustChange: 'true', failedCount: 0, lockedUntil: '', createdAt: nowIso_() });
+  t.insert({ id: id, username: username, fullName: fullName, role: role, salt: salt, hash: hash_(pw, salt), active: 'true', mustChange: data.password ? 'false' : 'true', failedCount: 0, lockedUntil: '', createdAt: nowIso_(), tokensValidAfter: '' });
   audit_(ctx, 'İstifadəçi yaradıldı', 'Users', id, fullName);
   return { bundle: bundle_(ctx), tempPassword: pw, username: username };
 }
@@ -421,9 +527,9 @@ function resetPassword_(ctx, data) {
   requireAdmin_(ctx);
   var u = T_('Users').get(data.id);
   if (!u) throw new Error('İstifadəçi tapılmadı.');
-  var pw = randomPassword_();
-  var salt = newSalt_();
-  T_('Users').update(u.id, { salt: salt, hash: hash_(pw, salt), mustChange: 'true', failedCount: 0, lockedUntil: '' });
+  var pw = data.password ? String(data.password) : randomPassword_();
+  if (data.password) validatePassword_(pw);
+  setPassword_(u.id, pw, !data.password);
   audit_(ctx, 'Parol sıfırlandı', 'Users', u.id, u.fullName);
   return { bundle: bundle_(ctx), tempPassword: pw, username: u.username };
 }
@@ -433,13 +539,10 @@ function resetPassword_(ctx, data) {
 function audit_(ctx, action, entity, entityId, details) {
   try {
     T_('Audit').insert({
-      ts: nowIso_(),
-      userId: ctx.user ? ctx.user.id : '',
-      userName: ctx.user ? ctx.user.fullName : (ctx.name || ''),
-      action: action, entity: entity, entityId: entityId || '',
-      details: String(details || '').slice(0, 500)
+      ts: nowIso_(), userId: ctx.user ? ctx.user.id : '', userName: ctx.user ? ctx.user.fullName : (ctx.name || ''),
+      action: action, entity: entity, entityId: entityId || '', details: String(details || '').slice(0, 500)
     });
-  } catch (e) { /* audit xətası əsas əməliyyatı dayandırmamalıdır */ }
+  } catch (e) { /* audit xətası əsas əməliyyatı dayandırmır */ }
 }
 
 function auditLog_(ctx) {
@@ -448,27 +551,41 @@ function auditLog_(ctx) {
   return rows.slice(Math.max(0, rows.length - 500)).reverse().map(strip_);
 }
 
-/* ======================= MƏLUMAT PAKETİ ======================= */
+/* ======================= KOMANDA VƏ İCAZƏLƏR ======================= */
 
-function canEditVacancy_(ctx, v) { return isAdmin_(ctx) || (v && v.recruiterId === ctx.user.id); }
+function assistantsOf_(v) { return parseList_(v && v.assistants); }
+function isMainOf_(uid, v) { return v && v.recruiterId === uid; }
+function isAssistantOf_(uid, v) { return v && assistantsOf_(v).indexOf(uid) >= 0; }
+function isMember_(ctx, v) { return !!v && (isAdmin_(ctx) || isMainOf_(ctx.user.id, v) || isAssistantOf_(ctx.user.id, v)); }
+function canManageVacancy_(ctx, v) { return !!v && (isAdmin_(ctx) || isMainOf_(ctx.user.id, v)); }
+function canEditInterview_(ctx, m) {
+  if (!m) return false;
+  if (isAdmin_(ctx)) return true;
+  if (m.vacancyId) return isMember_(ctx, T_('Vacancies').get(m.vacancyId));
+  return m.recruiterId === ctx.user.id || m.createdBy === ctx.user.id;
+}
+function stagesFor_(v) { return STAGES.filter(function (s) { return s !== 'Tapşırıq' || !v || v.hasTask !== 'false'; }); }
+
+/* ======================= MƏLUMAT PAKETİ ======================= */
 
 function bundle_(ctx) {
   var admin = isAdmin_(ctx);
   var uid = ctx.user.id;
-  var vacancies = T_('Vacancies').all().filter(function (v) { return admin || v.recruiterId === uid; });
+  var vacancies = T_('Vacancies').all().filter(function (v) { return isMember_(ctx, v); });
   var vIds = {}; vacancies.forEach(function (v) { vIds[v.id] = true; });
   var apps = T_('Applications').all().filter(function (a) { return vIds[a.vacancyId]; });
-  var interviews = T_('Interviews').all().filter(function (m) { return vIds[m.vacancyId]; });
+  var interviews = T_('Interviews').all().filter(function (m) {
+    if (admin) return true;
+    if (m.vacancyId) return vIds[m.vacancyId];
+    return m.recruiterId === uid || m.createdBy === uid;
+  });
   var mIds = {}; interviews.forEach(function (m) { mIds[m.id] = true; });
   var scorecards = T_('Scorecards').all().filter(function (s) { return mIds[s.interviewId]; });
-
-  // "Kor" qiymətləndirmə: hamı təhvil verənə qədər başqalarının balları gizlədilir
   var pendingBy = {};
   scorecards.forEach(function (s) { if (s.status !== SUBMITTED) pendingBy[s.interviewId] = true; });
   var scOut = scorecards.map(function (s) {
     var o = strip_(s);
     delete o.token;
-    o.hasLink = !!s.token;
     o.linkToken = (s.status === PENDING && s.token) ? s.token : '';
     if (!admin && pendingBy[s.interviewId] && s.userId !== uid) {
       o.scores = ''; o.average = ''; o.comment = ''; o.recommendation = ''; o.hidden = true;
@@ -478,16 +595,11 @@ function bundle_(ctx) {
   var sat = T_('Satisfaction').all().filter(function (r) { return vIds[r.vacancyId]; }).map(function (r) {
     var o = strip_(r); o.linkToken = r.status === PENDING ? r.token : ''; delete o.token; return o;
   });
-
   return {
     user: publicUser_(ctx.user),
     settings: getSettings_(),
     today: todayStr_(),
-    users: T_('Users').all().map(function (u) {
-      var p = publicUser_(u);
-      if (!admin) { delete p.username; }
-      return p;
-    }),
+    users: T_('Users').all().map(function (u) { var p = publicUser_(u); if (!admin) delete p.username; return p; }),
     vacancies: vacancies.map(strip_),
     candidates: T_('Candidates').all().map(strip_),
     applications: apps.map(strip_),
@@ -502,6 +614,8 @@ function bundle_(ctx) {
 function saveVacancy_(ctx, d) {
   var t = T_('Vacancies');
   var s = getSettings_();
+  var users = T_('Users');
+  if (d.id && !canManageVacancy_(ctx, t.get(d.id))) throw new Error('Vakansiyanı yalnız əsas recruiter və ya admin dəyişə bilər.');
   var title = String(d.title || '').trim();
   if (!title) throw new Error('Vakansiyanın adını daxil edin.');
   if (!d.company) throw new Error('Şirkəti seçin.');
@@ -511,21 +625,31 @@ function saveVacancy_(ctx, d) {
   var smin = d.salaryMin === '' || d.salaryMin == null ? '' : num_(d.salaryMin);
   var smax = d.salaryMax === '' || d.salaryMax == null ? '' : num_(d.salaryMax);
   if (smin !== '' && smax !== '' && smin > smax) throw new Error('Ə/H minimumu maksimumdan böyük ola bilməz.');
-  var recruiterId = isAdmin_(ctx) && d.recruiterId ? d.recruiterId : ctx.user.id;
-  if (!T_('Users').get(recruiterId)) throw new Error('Recruiter tapılmadı.');
-  var headcount = Math.max(1, parseInt(d.headcount, 10) || 1);
+  var main = d.recruiterId || ctx.user.id;
+  var mu = users.get(main);
+  if (!mu || mu.active !== 'true') throw new Error('Əsas recruiteri seçin.');
+  var assistants = (Array.isArray(d.assistants) ? d.assistants : []).filter(function (id, i, arr) {
+    var u = users.get(id); return u && u.active === 'true' && id !== main && arr.indexOf(id) === i;
+  });
+  if (!isAdmin_(ctx) && main !== ctx.user.id && assistants.indexOf(ctx.user.id) < 0) {
+    throw new Error('Siz bu vakansiyanın komandasında olmalısınız (əsas və ya köməkçi recruiter kimi).');
+  }
   var difficulty = s.targetDays[d.difficulty] !== undefined ? d.difficulty : 'Orta';
   var minScore = num_(d.minScore);
   var rec = {
     company: d.company, department: d.department || '', hiringManager: String(d.hiringManager || '').trim(),
-    recruiterId: recruiterId, title: title, headcount: headcount,
+    recruiterId: main, assistants: JSON.stringify(assistants), title: title, headcount: Math.max(1, parseInt(d.headcount, 10) || 1),
     salaryMin: smin === null ? '' : smin, salaryMax: smax === null ? '' : smax,
     difficulty: difficulty, priority: d.priority || 'Normal', minScore: minScore === null ? '' : minScore,
-    openedAt: d.openedAt, deadline: d.deadline || '', note: d.note || '', updatedAt: nowIso_()
+    openedAt: d.openedAt, deadline: d.deadline || '', note: d.note || '', hasTask: d.hasTask === false ? 'false' : 'true', updatedAt: nowIso_()
   };
   if (d.id) {
     var v = t.get(d.id);
-    if (!canEditVacancy_(ctx, v)) throw new Error('Bu vakansiyanı dəyişməyə icazəniz yoxdur.');
+    if (!canManageVacancy_(ctx, v)) throw new Error('Vakansiyanı yalnız əsas recruiter və ya admin dəyişə bilər.');
+    if (rec.hasTask === 'false') {
+      var inTask = T_('Applications').find(function (a) { return a.vacancyId === v.id && a.stage === 'Tapşırıq'; });
+      if (inTask) throw new Error('"Tapşırıq" mərhələsində namizəd var. Əvvəlcə onu növbəti mərhələyə keçirin.');
+    }
     t.update(d.id, rec);
     audit_(ctx, 'Vakansiya dəyişdi', 'Vacancies', d.id, title);
     return { bundle: bundle_(ctx), id: d.id };
@@ -541,12 +665,11 @@ function saveVacancy_(ctx, d) {
 function setVacancyStatus_(ctx, d) {
   var t = T_('Vacancies');
   var v = t.get(d.id);
-  if (!canEditVacancy_(ctx, v)) throw new Error('Bu vakansiyanı dəyişməyə icazəniz yoxdur.');
+  if (!canManageVacancy_(ctx, v)) throw new Error('Statusu yalnız əsas recruiter və ya admin dəyişə bilər.');
   var status = d.status;
   if (VACANCY_STATUSES.indexOf(status) < 0) throw new Error('Status düzgün deyil.');
   var today = isDate_(d.date) ? d.date : todayStr_();
   var patch = { status: status, updatedAt: nowIso_() };
-  // dayandırılmış günləri hesabla
   if (v.status === 'Dayandırılıb' && status !== 'Dayandırılıb' && isDate_(v.pausedSince)) {
     patch.pausedDays = (parseInt(v.pausedDays, 10) || 0) + Math.max(0, daysBetween_(v.pausedSince, today));
     patch.pausedSince = '';
@@ -577,44 +700,70 @@ function saveCandidate_(ctx, d) {
     if (dup) throw new Error('DUPLICATE:' + dup.id + ':Bu telefon və ya email ilə namizəd artıq bazada var — ' + dup.fullName + ' (' + dup.id + ').');
   }
   var exp = num_(d.salaryExpectation);
-  var rec = {
-    fullName: name, phone: phone, email: email, cvUrl: String(d.cvUrl || '').trim(),
-    source: d.source || '', sourceNote: d.sourceNote || '', salaryExpectation: exp === null ? '' : exp, note: d.note || ''
-  };
+  var rec = { fullName: name, phone: phone, email: email, cvUrl: String(d.cvUrl || '').trim(), source: d.source || '', sourceNote: d.sourceNote || '', salaryExpectation: exp === null ? '' : exp, note: d.note || '' };
   if (rec.cvUrl && !/^https?:\/\//i.test(rec.cvUrl)) throw new Error('CV linki http:// və ya https:// ilə başlamalıdır.');
-  if (d.id) {
-    if (!t.get(d.id)) throw new Error('Namizəd tapılmadı.');
-    t.update(d.id, rec);
-    audit_(ctx, 'Namizəd dəyişdi', 'Candidates', d.id, name);
-    return { bundle: bundle_(ctx), id: d.id };
+  var id = d.id;
+  if (id) {
+    if (!t.get(id)) throw new Error('Namizəd tapılmadı.');
+    t.update(id, rec);
+    audit_(ctx, 'Namizəd dəyişdi', 'Candidates', id, name);
+  } else {
+    // namizəd vakansiyaya bağlanacaqsa, əvvəlcə icazəni yoxla
+    if (d.vacancyId) {
+      var v0 = T_('Vacancies').get(d.vacancyId);
+      if (!isMember_(ctx, v0)) throw new Error('Bu vakansiyaya namizəd əlavə etməyə icazəniz yoxdur.');
+      if (v0.status !== 'Açıq') throw new Error('Yalnız açıq vakansiyaya namizəd əlavə etmək olar.');
+    }
+    id = t.nextId();
+    rec.id = id; rec.createdAt = nowIso_(); rec.createdBy = ctx.user.id;
+    t.insert(rec);
+    audit_(ctx, 'Namizəd yaradıldı', 'Candidates', id, name);
+    if (d.vacancyId) addApplication_(ctx, { vacancyId: d.vacancyId, candidateId: id });
   }
-  rec.id = t.nextId(); rec.createdAt = nowIso_(); rec.createdBy = ctx.user.id;
-  t.insert(rec);
-  audit_(ctx, 'Namizəd yaradıldı', 'Candidates', rec.id, name);
-  return { bundle: bundle_(ctx), id: rec.id };
+  return { bundle: bundle_(ctx), id: id };
 }
 
-/* ======================= MƏRHƏLƏLƏR (MÜRACİƏTLƏR) ======================= */
+/* ======================= MƏRHƏLƏLƏR ======================= */
 
 function addApplication_(ctx, d) {
   var v = T_('Vacancies').get(d.vacancyId);
   if (!v) throw new Error('Vakansiya tapılmadı.');
-  if (!canEditVacancy_(ctx, v)) throw new Error('Bu vakansiyaya namizəd əlavə etməyə icazəniz yoxdur.');
+  if (!isMember_(ctx, v)) throw new Error('Bu vakansiyaya namizəd əlavə etməyə icazəniz yoxdur.');
   if (v.status !== 'Açıq') throw new Error('Yalnız açıq vakansiyaya namizəd əlavə etmək olar.');
   var c = T_('Candidates').get(d.candidateId);
   if (!c) throw new Error('Namizəd tapılmadı.');
   var t = T_('Applications');
   var exists = t.find(function (a) { return a.vacancyId === v.id && a.candidateId === c.id; });
   if (exists) throw new Error('Bu namizəd artıq bu vakansiyaya əlavə olunub (' + exists.id + ').');
-  var stage = STAGES.indexOf(d.stage) >= 0 && ['Təklif', 'İşə qəbul', 'İmtina'].indexOf(d.stage) < 0 ? d.stage : 'Müraciət';
   var now = nowIso_();
   var rec = {
-    id: t.nextId(), vacancyId: v.id, candidateId: c.id, recruiterId: v.recruiterId, stage: stage, stageChangedAt: now,
-    stageHistory: JSON.stringify([{ stage: stage, at: now, by: ctx.user.id }]), createdAt: now, updatedAt: now
+    id: t.nextId(), vacancyId: v.id, candidateId: c.id, recruiterId: v.recruiterId, stage: 'Müraciət', stageChangedAt: now,
+    stageHistory: JSON.stringify([{ stage: 'Müraciət', at: now, by: ctx.user.id }]), createdAt: now, updatedAt: now
   };
   t.insert(rec);
   audit_(ctx, 'Namizəd vakansiyaya əlavə olundu', 'Applications', rec.id, c.fullName + ' → ' + v.title);
   return { bundle: bundle_(ctx), id: rec.id };
+}
+
+/** Mərhələ keçidinin qaydaları: irəli yalnız növbəti mərhələyə, geri — yalnız təsdiqlə. */
+function checkStageMove_(a, v, newStage, d) {
+  var flow = stagesFor_(v).filter(function (s) { return s !== 'İmtina'; });
+  var cur = a.stage;
+  if (CLOSED_STAGES.indexOf(cur) >= 0) {
+    if (!d.reopen) throw new Error('Bu namizədin prosesi bitib ("' + cur + '"). Bərpa etmək üçün təsdiq lazımdır.');
+    if (newStage === 'İmtina' || newStage === 'İşə qəbul') throw new Error('Prosesi aktiv mərhələlərdən birinə bərpa edin.');
+    return 'reopen';
+  }
+  if (newStage === 'İmtina') return 'reject';
+  var ci = flow.indexOf(cur), ni = flow.indexOf(newStage);
+  if (ni < 0) throw new Error('Bu vakansiyada "' + newStage + '" mərhələsi yoxdur.');
+  if (ci < 0) return 'forward';
+  if (ni === ci + 1) return 'forward';
+  if (ni < ci) {
+    if (!d.back) throw new Error('Namizədi geri qaytarmaq üçün təsdiq lazımdır.');
+    return 'back';
+  }
+  throw new Error('Mərhələlər ardıcıl keçilməlidir. Növbəti mərhələ: "' + flow[ci + 1] + '".');
 }
 
 function updateApplication_(ctx, d) {
@@ -622,17 +771,16 @@ function updateApplication_(ctx, d) {
   var a = t.get(d.id);
   if (!a) throw new Error('Qeyd tapılmadı.');
   var v = T_('Vacancies').get(a.vacancyId);
-  if (!canEditVacancy_(ctx, v)) throw new Error('İcazəniz yoxdur.');
+  if (!isMember_(ctx, v)) throw new Error('İcazəniz yoxdur.');
   var s = getSettings_();
   var patch = { updatedAt: nowIso_() };
   var f = d.fields || {};
   var newStage = d.stage && d.stage !== a.stage ? d.stage : null;
-  if (newStage && STAGES.indexOf(newStage) < 0) throw new Error('Mərhələ düzgün deyil.');
-  if (newStage && (a.stage === 'İşə qəbul' || a.stage === 'İmtina') && !isAdmin_(ctx) && !d.reopen) {
-    throw new Error('Bu namizədin prosesi bitib. Yenidən açmaq üçün "Prosesi bərpa et" düyməsindən istifadə edin.');
+  var moveKind = null;
+  if (newStage) {
+    if (STAGES.indexOf(newStage) < 0) throw new Error('Mərhələ düzgün deyil.');
+    moveKind = checkStageMove_(a, v, newStage, d);
   }
-
-  // Sahələr (təklif, sınaq müddəti və s.)
   ['offerDate', 'offerSalary', 'offerResponse', 'offerResponseDate', 'offerDeclineReason', 'hireDate', 'probationEnd', 'probationResult', 'probationNote', 'rejectBy', 'rejectReason'].forEach(function (k) {
     if (f[k] !== undefined) patch[k] = f[k];
   });
@@ -648,14 +796,12 @@ function updateApplication_(ctx, d) {
     if (!isDate_(merged.hireDate)) throw new Error('İşə qəbul tarixini daxil edin.');
     if (!merged.offerResponse || merged.offerResponse === PENDING) { patch.offerResponse = 'Qəbul etdi'; merged.offerResponse = 'Qəbul etdi'; }
     if (merged.offerResponse !== 'Qəbul etdi') throw new Error('Təklifdən imtina edən namizəd işə qəbul edilə bilməz.');
-    if (!isDate_(merged.offerResponseDate)) { patch.offerResponseDate = merged.hireDate; }
-    if (!isDate_(merged.offerDate)) { patch.offerDate = patch.offerResponseDate || merged.offerResponseDate || merged.hireDate; }
+    if (!isDate_(merged.offerResponseDate)) patch.offerResponseDate = merged.hireDate;
     if (!isDate_(merged.probationEnd)) patch.probationEnd = addMonths_(merged.hireDate, parseInt(s.probationMonths, 10) || 3);
   }
   if (target === 'İmtina') {
     if (['Biz', 'Namizəd'].indexOf(merged.rejectBy) < 0) throw new Error('İmtinanı kimin etdiyini seçin.');
     if (!merged.rejectReason) throw new Error('İmtina səbəbini seçin.');
-    // Təklif mərhələsində namizəd imtina edirsə — təklifdən imtina sayılır
     if (newStage && a.stage === 'Təklif' && merged.rejectBy === 'Namizəd') {
       patch.offerResponse = 'İmtina etdi';
       patch.offerDeclineReason = merged.rejectReason;
@@ -665,30 +811,47 @@ function updateApplication_(ctx, d) {
   if (merged.probationResult && ['Keçdi', 'Keçmədi', ''].indexOf(merged.probationResult) < 0) throw new Error('Sınaq nəticəsi düzgün deyil.');
 
   if (newStage) {
-    var hist = [];
-    try { hist = JSON.parse(a.stageHistory || '[]'); } catch (e) { hist = []; }
+    var hist = parseList_(a.stageHistory);
     var now = nowIso_();
-    hist.push({ stage: newStage, at: now, by: ctx.user.id });
+    hist.push({ stage: newStage, at: now, by: ctx.user.id, kind: moveKind });
     patch.stage = newStage; patch.stageChangedAt = now; patch.stageHistory = JSON.stringify(hist);
-    if (newStage !== 'İmtina' && a.stage === 'İmtina') { patch.rejectBy = ''; patch.rejectReason = ''; }
+    if (a.stage === 'İmtina') { patch.rejectBy = ''; patch.rejectReason = ''; }
   }
   t.update(a.id, patch);
   var c = T_('Candidates').get(a.candidateId);
-  audit_(ctx, newStage ? ('Mərhələ: ' + a.stage + ' → ' + newStage) : 'Müraciət yeniləndi', 'Applications', a.id, c ? c.fullName : '');
-
+  var label = newStage ? ((moveKind === 'back' ? 'Geri qaytarıldı: ' : moveKind === 'reopen' ? 'Proses bərpa edildi: ' : 'Mərhələ: ') + a.stage + ' → ' + newStage) : 'Müraciət yeniləndi';
+  audit_(ctx, label, 'Applications', a.id, c ? c.fullName : '');
   var hired = T_('Applications').filter(function (x) { return x.vacancyId === v.id && x.stage === 'İşə qəbul'; }).length;
   var filled = newStage === 'İşə qəbul' && v.status === 'Açıq' && hired >= (parseInt(v.headcount, 10) || 1);
-  return { bundle: bundle_(ctx), vacancyFilled: filled, vacancyId: v.id };
+  return { bundle: bundle_(ctx), vacancyFilled: filled && canManageVacancy_(ctx, v), vacancyId: v.id };
 }
 
 /* ======================= MÜSAHİBƏLƏR ======================= */
 
 function saveInterview_(ctx, d) {
   var t = T_('Interviews');
-  var a = T_('Applications').get(d.applicationId);
-  if (!a) throw new Error('Namizəd və vakansiyanı seçin.');
-  var v = T_('Vacancies').get(a.vacancyId);
-  if (!canEditVacancy_(ctx, v)) throw new Error('İcazəniz yoxdur.');
+  var users = T_('Users');
+  var old = d.id ? t.get(d.id) : null;
+  if (d.id && !old) throw new Error('Müsahibə tapılmadı.');
+  if (old && !canEditInterview_(ctx, old)) throw new Error('İcazəniz yoxdur.');
+  var a = null, v = null, candidateId;
+  if (d.applicationId) {
+    a = T_('Applications').get(d.applicationId);
+    if (!a) throw new Error('Namizəd və vakansiyanı seçin.');
+    v = T_('Vacancies').get(a.vacancyId);
+    if (!isMember_(ctx, v)) throw new Error('İcazəniz yoxdur.');
+    candidateId = a.candidateId;
+  } else {
+    candidateId = d.candidateId;
+    if (!T_('Candidates').get(candidateId)) throw new Error('Namizədi seçin.');
+  }
+  var conductor = d.recruiterId || ctx.user.id;
+  var cu = users.get(conductor);
+  if (!cu || cu.active !== 'true') throw new Error('Müsahibəni aparan recruiteri seçin.');
+  if (v && !isAdmin_(ctx) && conductor !== v.recruiterId && assistantsOf_(v).indexOf(conductor) < 0) {
+    throw new Error('Müsahibəni aparan şəxs vakansiyanın komandasında olmalıdır.');
+  }
+  if (!v && !isAdmin_(ctx) && conductor !== ctx.user.id) throw new Error('Vakansiyasız müsahibəni yalnız özünüz üçün qeyd edə bilərsiniz.');
   if (!isDate_(d.date)) throw new Error('Müsahibə tarixini daxil edin.');
   if (minutesOf_(d.startTime) === null) throw new Error('Başlama saatını daxil edin.');
   if (d.endTime && minutesOf_(d.endTime) === null) throw new Error('Bitmə saatı düzgün deyil.');
@@ -700,7 +863,7 @@ function saveInterview_(ctx, d) {
   if (attended && !d.result) throw new Error('Namizəd iştirak edibsə, nəticəni seçin.');
   if (d.date > todayStr_() && d.attendance) throw new Error('Gələcək tarixli müsahibə üçün iştirak statusu qeyd oluna bilməz.');
   var rec = {
-    applicationId: a.id, vacancyId: v.id, candidateId: a.candidateId, recruiterId: v.recruiterId,
+    applicationId: a ? a.id : '', vacancyId: v ? v.id : '', candidateId: candidateId, recruiterId: conductor,
     type: d.type || '', format: d.format || '', date: d.date, startTime: d.startTime, endTime: absent ? '' : (d.endTime || ''),
     participantsHR: d.participantsHR || '', participantsManagers: d.participantsManagers || '',
     taskType: d.taskType || '', taskResult: d.taskResult || '',
@@ -708,9 +871,7 @@ function saveInterview_(ctx, d) {
     comment: absent ? '' : (d.comment || ''), result: attended ? (d.result || '') : ''
   };
   var id = d.id;
-  if (id) {
-    var old = t.get(id);
-    if (!old) throw new Error('Müsahibə tapılmadı.');
+  if (old) {
     if (!old.resultEnteredAt && rec.attendance) rec.resultEnteredAt = nowIso_();
     if (!rec.attendance) rec.resultEnteredAt = '';
     t.update(id, rec);
@@ -720,11 +881,7 @@ function saveInterview_(ctx, d) {
     rec.id = id; rec.createdAt = nowIso_(); rec.createdBy = ctx.user.id;
     rec.resultEnteredAt = rec.attendance ? nowIso_() : '';
     t.insert(rec);
-    audit_(ctx, 'Müsahibə yaradıldı', 'Interviews', id, rec.date + ' ' + rec.startTime);
-    // namizəd "Müraciət" və ya "İlkin söhbət" mərhələsindədirsə avtomatik "Müsahibə"yə keçir
-    if (a.stage === 'Müraciət' || a.stage === 'İlkin söhbət') {
-      updateApplication_(ctx, { id: a.id, stage: 'Müsahibə' });
-    }
+    audit_(ctx, v ? 'Müsahibə yaradıldı' : 'Vakansiyasız müsahibə yaradıldı', 'Interviews', id, rec.date + ' ' + rec.startTime);
   }
   return { bundle: bundle_(ctx), id: id };
 }
@@ -732,8 +889,7 @@ function saveInterview_(ctx, d) {
 function deleteInterview_(ctx, d) {
   var m = T_('Interviews').get(d.id);
   if (!m) throw new Error('Müsahibə tapılmadı.');
-  var v = T_('Vacancies').get(m.vacancyId);
-  if (!canEditVacancy_(ctx, v)) throw new Error('İcazəniz yoxdur.');
+  if (!canEditInterview_(ctx, m)) throw new Error('İcazəniz yoxdur.');
   var sc = T_('Scorecards').filter(function (s) { return s.interviewId === m.id; });
   if (sc.some(function (s) { return s.status === SUBMITTED; })) throw new Error('Qiymətləndirməsi olan müsahibə silinə bilməz.');
   sc.forEach(function (s) { T_('Scorecards').remove(s.id); });
@@ -741,7 +897,7 @@ function deleteInterview_(ctx, d) {
   audit_(ctx, 'Müsahibə silindi', 'Interviews', m.id, m.date);
 }
 
-/* ======================= QİYMƏTLƏNDİRMƏ KARTLARI ======================= */
+/* ======================= QİYMƏTLƏNDİRMƏ ======================= */
 
 function validateScores_(scores, settings) {
   var out = {}, sum = 0, n = 0;
@@ -754,13 +910,10 @@ function validateScores_(scores, settings) {
   return { scores: out, average: Math.round(sum / n * 100) / 100 };
 }
 
-var RECOMMENDATIONS = ['Tövsiyə edirəm', 'Tərəddüd edirəm', 'Tövsiyə etmirəm'];
-
 function saveMyScorecard_(ctx, d) {
   var m = T_('Interviews').get(d.interviewId);
   if (!m) throw new Error('Müsahibə tapılmadı.');
-  var v = T_('Vacancies').get(m.vacancyId);
-  if (!canEditVacancy_(ctx, v)) throw new Error('İcazəniz yoxdur.');
+  if (!canEditInterview_(ctx, m)) throw new Error('İcazəniz yoxdur.');
   if (m.attendance !== 'İştirak edib') throw new Error('Yalnız keçirilmiş müsahibəni qiymətləndirmək olar.');
   var r = validateScores_(d.scores, getSettings_());
   if (RECOMMENDATIONS.indexOf(d.recommendation) < 0) throw new Error('Tövsiyənizi seçin.');
@@ -781,8 +934,7 @@ function newToken_() { return (Utilities.getUuid() + Utilities.getUuid()).replac
 function createScorecardLink_(ctx, d) {
   var m = T_('Interviews').get(d.interviewId);
   if (!m) throw new Error('Müsahibə tapılmadı.');
-  var v = T_('Vacancies').get(m.vacancyId);
-  if (!canEditVacancy_(ctx, v)) throw new Error('İcazəniz yoxdur.');
+  if (!canEditInterview_(ctx, m)) throw new Error('İcazəniz yoxdur.');
   var name = String(d.evaluatorName || '').trim();
   if (!name) throw new Error('Qiymətləndirəcək şəxsin adını daxil edin.');
   var t = T_('Scorecards');
@@ -796,7 +948,7 @@ function createScorecardLink_(ctx, d) {
 function createSatisfactionLink_(ctx, d) {
   var v = T_('Vacancies').get(d.vacancyId);
   if (!v) throw new Error('Vakansiya tapılmadı.');
-  if (!canEditVacancy_(ctx, v)) throw new Error('İcazəniz yoxdur.');
+  if (!isMember_(ctx, v)) throw new Error('İcazəniz yoxdur.');
   var name = String(d.managerName || v.hiringManager || '').trim();
   if (!name) throw new Error('Rəhbərin adını daxil edin.');
   var t = T_('Satisfaction');
@@ -814,8 +966,8 @@ function cancelLink_(ctx, d) {
   var r = T_(tbl).get(d.id);
   if (!r) throw new Error('Link tapılmadı.');
   if (r.status !== PENDING) throw new Error('Doldurulmuş qiymətləndirmə ləğv edilə bilməz.');
-  var vacancyId = tbl === 'Satisfaction' ? r.vacancyId : (T_('Interviews').get(r.interviewId) || {}).vacancyId;
-  if (!canEditVacancy_(ctx, T_('Vacancies').get(vacancyId))) throw new Error('İcazəniz yoxdur.');
+  var ok = tbl === 'Satisfaction' ? isMember_(ctx, T_('Vacancies').get(r.vacancyId)) : canEditInterview_(ctx, T_('Interviews').get(r.interviewId));
+  if (!ok) throw new Error('İcazəniz yoxdur.');
   T_(tbl).remove(r.id);
   audit_(ctx, 'Link ləğv edildi', tbl, r.id, '');
 }
@@ -829,7 +981,6 @@ function findByToken_(token) {
   if (r) return { kind: 'sat', row: r };
   return null;
 }
-
 function linkExpired_(row) {
   var created = new Date(row.createdAt);
   return !isNaN(created.getTime()) && (Date.now() - created.getTime()) > APP.LINK_DAYS * 86400000;
@@ -844,15 +995,17 @@ function publicForm_(d) {
   if (f.kind === 'sc') {
     var m = T_('Interviews').get(f.row.interviewId) || {};
     var c = T_('Candidates').get(m.candidateId) || {};
-    var v = T_('Vacancies').get(m.vacancyId) || {};
+    var v = m.vacancyId ? (T_('Vacancies').get(m.vacancyId) || {}) : null;
     return {
-      kind: 'sc', evaluatorName: f.row.evaluatorName, candidate: c.fullName, vacancy: v.title, company: v.company,
+      kind: 'sc', evaluatorName: f.row.evaluatorName, candidate: c.fullName,
+      vacancy: v ? v.title : 'Ümumi müsahibə (konkret vakansiya yoxdur)', company: v ? v.company : '',
       date: m.date, time: m.startTime, criteria: s.criteria, scale: s.scale, recommendations: RECOMMENDATIONS
     };
   }
   var vac = T_('Vacancies').get(f.row.vacancyId) || {};
-  var rec = T_('Users').get(f.row.recruiterId) || {};
-  return { kind: 'sat', managerName: f.row.managerName, vacancy: vac.title, company: vac.company, recruiter: rec.fullName };
+  var rec = T_('Users').get(vac.recruiterId || f.row.recruiterId) || {};
+  var team = [rec.fullName].concat(assistantsOf_(vac).map(function (id) { return (T_('Users').get(id) || {}).fullName; })).filter(Boolean);
+  return { kind: 'sat', managerName: f.row.managerName, vacancy: vac.title, company: vac.company, recruiter: team.join(', ') };
 }
 
 function publicSubmit_(d) {
@@ -881,32 +1034,55 @@ function performanceAction_(ctx, d) {
   var s = getSettings_();
   var from = isDate_(d.from) ? d.from : todayStr_().slice(0, 8) + '01';
   var to = isDate_(d.to) ? d.to : todayStr_();
-  var users = T_('Users').all().filter(function (u) { return u.active === 'true' || isAdmin_(ctx); });
-  var ids = isAdmin_(ctx) ? users.map(function (u) { return u.id; }) : [ctx.user.id];
-  if (d.recruiterId && ids.indexOf(d.recruiterId) >= 0) ids = [d.recruiterId];
+  var users = T_('Users').all();
+  var ids;
+  if (isAdmin_(ctx)) ids = users.filter(function (u) { return u.role !== 'admin' || u.active === 'true'; }).map(function (u) { return u.id; });
+  else ids = [ctx.user.id];
   var data = {
     vacancies: T_('Vacancies').all(), applications: T_('Applications').all(), interviews: T_('Interviews').all(),
-    candidates: T_('Candidates').all(), satisfaction: T_('Satisfaction').all(), users: T_('Users').all()
+    candidates: T_('Candidates').all(), satisfaction: T_('Satisfaction').all(), users: users
   };
-  return computePerformance_(data, s, { from: from, to: to, today: todayStr_(), recruiterIds: ids, company: d.company || '' });
+  return computePerformance_(data, s, { from: from, to: to, today: todayStr_(), recruiterIds: ids, company: d.company || '', includeTeam: true });
 }
 
 function clamp100_(x) { return Math.max(0, Math.min(100, x)); }
 function round1_(x) { return x === null || x === undefined ? null : Math.round(x * 10) / 10; }
+function avg_(arr) { if (!arr.length) return null; var s = 0; arr.forEach(function (x) { s += x; }); return s / arr.length; }
 
-/** Saf funksiya — testlərdə də istifadə olunur. */
+/**
+ * Saf funksiya (testlərdə də istifadə olunur).
+ * Vakansiya nəticələri komanda üzvləri arasında paylanır: əsas recruiter 100%, köməkçi — assistantShare%.
+ * Müsahibə göstəriciləri (gəlməmə, vaxtında yazma, say) müsahibəni aparan recruiterə yazılır.
+ */
 function computePerformance_(data, s, opt) {
   var from = opt.from, to = opt.to, today = opt.today || to;
   var W = s.weights, TG = s.targets;
+  var aw = Math.max(0, Math.min(100, +s.assistantShare || 0)) / 100;
   var usersById = {}; data.users.forEach(function (u) { usersById[u.id] = u; });
   var candById = {}; data.candidates.forEach(function (c) { candById[c.id] = c; });
+  var vacById = {}; data.vacancies.forEach(function (v) { vacById[v.id] = v; });
+
+  function shareOf(v, rid) {
+    if (rid === 'TEAM') return 1;
+    if (v.recruiterId === rid) return 1;
+    return parseList_(v.assistants).indexOf(rid) >= 0 ? aw : 0;
+  }
+  function wavg(items) { // [{w, x}]
+    var sw = 0, sx = 0;
+    items.forEach(function (i) { sw += i.w; sx += i.w * i.x; });
+    return sw > 0 ? sx / sw : null;
+  }
 
   function forRecruiter(rid, rFrom, rTo) {
-    var V = data.vacancies.filter(function (v) { return v.recruiterId === rid && (!opt.company || v.company === opt.company); });
-    var vIds = {}; V.forEach(function (v) { vIds[v.id] = v; });
-    var A = data.applications.filter(function (a) { return vIds[a.vacancyId]; });
-    var M = data.interviews.filter(function (m) { return vIds[m.vacancyId]; });
-    var SAT = data.satisfaction.filter(function (x) { return vIds[x.vacancyId] && x.status === SUBMITTED; });
+    var V = data.vacancies.filter(function (v) { return (!opt.company || v.company === opt.company) && shareOf(v, rid) > 0; });
+    var sh = {}; V.forEach(function (v) { sh[v.id] = shareOf(v, rid); });
+    var A = data.applications.filter(function (a) { return sh[a.vacancyId] > 0; });
+    var M = data.interviews.filter(function (m) {
+      if (rid !== 'TEAM' && m.recruiterId !== rid) return false;
+      if (opt.company) { var vv = vacById[m.vacancyId]; return vv && vv.company === opt.company; }
+      return true;
+    });
+    var SAT = data.satisfaction.filter(function (x) { return sh[x.vacancyId] > 0 && x.status === SUBMITTED; });
 
     function deadlineOf(v) {
       if (isDate_(v.deadline)) return v.deadline;
@@ -915,93 +1091,78 @@ function computePerformance_(data, s, opt) {
     }
     function fillDateOf(v) {
       var best = '';
-      A.forEach(function (a) {
+      data.applications.forEach(function (a) {
         if (a.vacancyId === v.id && a.stage === 'İşə qəbul') {
-          var d = isDate_(a.offerResponseDate) ? a.offerResponseDate : a.hireDate;
-          if (isDate_(d) && d > best) best = d;
+          var dd = isDate_(a.offerResponseDate) ? a.offerResponseDate : a.hireDate;
+          if (isDate_(dd) && dd > best) best = dd;
         }
       });
       return best || v.closedAt;
     }
     var metrics = {};
+    function pct(items, target, lowerBetter, unit) {
+      if (!items.length) return { n: 0 };
+      var val = wavg(items);
+      var score = lowerBetter ? (val <= target ? 100 : clamp100_(target / val * 100)) : clamp100_(val / target * 100);
+      return { n: items.length, value: val, score: score, unit: unit || '%' };
+    }
 
-    // P1, P2: bağlanan vakansiyalar
     var closed = V.filter(function (v) { return v.status === 'Bağlandı' && inRange_(v.closedAt, rFrom, rTo); });
-    var onTime = 0, p2scores = [], p2days = [];
+    var p1 = [], p2s = [], p2d = [];
     closed.forEach(function (v) {
-      var fd = fillDateOf(v);
-      var dl = deadlineOf(v);
-      if (isDate_(fd) && isDate_(dl) && fd <= dl) onTime++;
+      var w = sh[v.id], fd = fillDateOf(v), dl = deadlineOf(v);
+      p1.push({ w: w, x: (isDate_(fd) && isDate_(dl) && fd <= dl) ? 100 : 0 });
       var eff = daysBetween_(v.openedAt, fd);
       if (eff !== null) {
         eff = Math.max(0, eff - (parseInt(v.pausedDays, 10) || 0));
         var target = s.targetDays[v.difficulty] || s.targetDays['Orta'] || 30;
-        p2days.push(eff);
-        p2scores.push(eff <= target ? 100 : clamp100_(target / eff * 100));
+        p2d.push({ w: w, x: eff });
+        p2s.push({ w: w, x: eff <= target ? 100 : clamp100_(target / eff * 100) });
       }
     });
-    metrics.P1 = closed.length ? { n: closed.length, value: onTime / closed.length * 100, unit: '%' } : { n: 0 };
-    if (metrics.P1.n) metrics.P1.score = clamp100_(metrics.P1.value / TG.P1 * 100);
-    metrics.P2 = p2scores.length ? { n: p2scores.length, value: avg_(p2days), unit: 'gün', score: avg_(p2scores) } : { n: 0 };
+    metrics.P1 = pct(p1, TG.P1);
+    metrics.P2 = p2s.length ? { n: p2s.length, value: wavg(p2d), score: wavg(p2s), unit: 'gün' } : { n: 0 };
 
-    // P3: təklifin qəbulu
     var offers = A.filter(function (a) { return (a.offerResponse === 'Qəbul etdi' || a.offerResponse === 'İmtina etdi') && inRange_(a.offerResponseDate, rFrom, rTo); });
-    var acc = offers.filter(function (a) { return a.offerResponse === 'Qəbul etdi'; }).length;
-    metrics.P3 = offers.length ? { n: offers.length, value: acc / offers.length * 100, unit: '%' } : { n: 0 };
-    if (metrics.P3.n) metrics.P3.score = clamp100_(metrics.P3.value / TG.P3 * 100);
+    metrics.P3 = pct(offers.map(function (a) { return { w: sh[a.vacancyId], x: a.offerResponse === 'Qəbul etdi' ? 100 : 0 }; }), TG.P3);
 
-    // P4: sınaq müddəti
     var prob = A.filter(function (a) { return (a.probationResult === 'Keçdi' || a.probationResult === 'Keçmədi') && inRange_(a.probationEnd, rFrom, rTo); });
-    var passed = prob.filter(function (a) { return a.probationResult === 'Keçdi'; }).length;
-    metrics.P4 = prob.length ? { n: prob.length, value: passed / prob.length * 100, unit: '%' } : { n: 0 };
-    if (metrics.P4.n) metrics.P4.score = clamp100_(metrics.P4.value / TG.P4 * 100);
+    metrics.P4 = pct(prob.map(function (a) { return { w: sh[a.vacancyId], x: a.probationResult === 'Keçdi' ? 100 : 0 }; }), TG.P4);
 
-    // P5: rəhbər məmnuniyyəti
     var satIn = SAT.filter(function (x) { return inRange_(toDay_(x.submittedAt), rFrom, rTo); });
-    metrics.P5 = satIn.length ? { n: satIn.length, value: avg_(satIn.map(function (x) { return +x.score; })), unit: '/5' } : { n: 0 };
-    if (metrics.P5.n) metrics.P5.score = clamp100_(metrics.P5.value / TG.P5 * 100);
+    metrics.P5 = pct(satIn.map(function (x) { return { w: sh[x.vacancyId], x: +x.score }; }), TG.P5, false, '/5');
 
-    // P6: gəlməmə faizi
     var Mp = M.filter(function (m) { return inRange_(m.date, rFrom, rTo); });
     var withAtt = Mp.filter(function (m) { return m.attendance === 'İştirak edib' || m.attendance === 'İştirak etməyib'; });
     var noShow = withAtt.filter(function (m) { return m.attendance === 'İştirak etməyib'; }).length;
-    metrics.P6 = withAtt.length ? { n: withAtt.length, value: noShow / withAtt.length * 100, unit: '%' } : { n: 0 };
-    if (metrics.P6.n) metrics.P6.score = metrics.P6.value <= TG.P6 ? 100 : clamp100_(TG.P6 / metrics.P6.value * 100);
+    metrics.P6 = pct(withAtt.map(function (m) { return { w: 1, x: m.attendance === 'İştirak etməyib' ? 100 : 0 }; }), TG.P6, true);
 
-    // P7: məlumatın vaxtında daxil edilməsi
     var lim = parseInt(s.timelyEntryDays, 10); if (isNaN(lim)) lim = 1;
-    var due = Mp.filter(function (m) { return m.date <= today; });
-    var timely = 0, dueCount = 0;
-    due.forEach(function (m) {
+    var p7 = [];
+    Mp.filter(function (m) { return m.date <= today; }).forEach(function (m) {
       var entered = toDay_(m.resultEnteredAt);
-      if (entered) { dueCount++; if (daysBetween_(m.date, entered) <= lim) timely++; }
-      else if (daysBetween_(m.date, today) > lim) { dueCount++; } // hələ də daxil edilməyib və gecikib
+      if (entered) p7.push({ w: 1, x: daysBetween_(m.date, entered) <= lim ? 100 : 0 });
+      else if (daysBetween_(m.date, today) > lim) p7.push({ w: 1, x: 0 });
     });
-    metrics.P7 = dueCount ? { n: dueCount, value: timely / dueCount * 100, unit: '%' } : { n: 0 };
-    if (metrics.P7.n) metrics.P7.score = clamp100_(metrics.P7.value / TG.P7 * 100);
+    metrics.P7 = pct(p7, TG.P7);
 
-    // P8: bağlama faizi (son tarixi bu dövrə düşən və ya bu dövrdə bağlanan vakansiyalar)
     var assess = V.filter(function (v) {
       if (v.status === 'Ləğv edildi') return false;
       var dl = deadlineOf(v);
-      return inRange_(dl, rFrom, rTo) && dl <= today || (v.status === 'Bağlandı' && inRange_(v.closedAt, rFrom, rTo));
+      return (inRange_(dl, rFrom, rTo) && dl <= today) || (v.status === 'Bağlandı' && inRange_(v.closedAt, rFrom, rTo));
     });
-    var assessClosed = assess.filter(function (v) { return v.status === 'Bağlandı'; }).length;
-    metrics.P8 = assess.length ? { n: assess.length, value: assessClosed / assess.length * 100, unit: '%' } : { n: 0 };
-    if (metrics.P8.n) metrics.P8.score = clamp100_(metrics.P8.value / TG.P8 * 100);
+    metrics.P8 = pct(assess.map(function (v) { return { w: sh[v.id], x: v.status === 'Bağlandı' ? 100 : 0 }; }), TG.P8);
 
-    // Ümumi bal (məlumatı olmayan göstəricinin çəkisi digərlərinə bölünür)
     var wSum = 0, sSum = 0, withData = 0;
     Object.keys(W).forEach(function (k) {
       var mt = metrics[k];
-      if (mt && mt.n > 0 && mt.score !== undefined) { wSum += +W[k]; sSum += +W[k] * mt.score; withData++; }
-      if (mt) { mt.value = round1_(mt.value); if (mt.score !== undefined) mt.score = round1_(mt.score); mt.weight = +W[k]; }
+      if (mt && mt.n > 0 && mt.score !== undefined && mt.score !== null) { wSum += +W[k]; sSum += +W[k] * mt.score; withData++; }
+      if (mt) { if (mt.value !== undefined) mt.value = round1_(mt.value); if (mt.score !== undefined) mt.score = round1_(mt.score); mt.weight = +W[k]; }
     });
     var minInt = parseInt(s.minInterviews, 10) || 0;
     var enough = (withAtt.length >= minInt || closed.length >= 1) && withData >= 2 && wSum > 0;
     var total = enough ? round1_(sSum / wSum) : null;
 
-    // Məlumat üçün göstəricilər
     var attended = Mp.filter(function (m) { return m.attendance === 'İştirak edib'; });
     var minutes = 0, timed = 0;
     attended.forEach(function (m) {
@@ -1012,36 +1173,31 @@ function computePerformance_(data, s, opt) {
     var Ap = A.filter(function (a) { return inRange_(toDay_(a.createdAt), rFrom, rTo); });
     var funnel = STAGES.slice(0, 7).map(function (st, idx) {
       var cnt = Ap.filter(function (a) {
-        var h = []; try { h = JSON.parse(a.stageHistory || '[]'); } catch (e) { h = []; }
-        var reached = h.some(function (x) { return STAGES.indexOf(x.stage) >= idx && x.stage !== 'İmtina'; });
-        return reached || (idx === 0);
+        if (idx === 0) return true;
+        return parseList_(a.stageHistory).some(function (x) { return STAGES.indexOf(x.stage) >= idx && x.stage !== 'İmtina'; });
       }).length;
       return { stage: st, count: cnt };
     });
     var sources = {};
-    Ap.forEach(function (a) {
-      var src = (candById[a.candidateId] || {}).source || 'Qeyd olunmayıb';
-      sources[src] = sources[src] || { source: src, applications: 0, hires: 0 };
-      sources[src].applications++;
-    });
-    hires.forEach(function (a) {
-      var src = (candById[a.candidateId] || {}).source || 'Qeyd olunmayıb';
-      sources[src] = sources[src] || { source: src, applications: 0, hires: 0 };
-      sources[src].hires++;
-    });
+    function srcRow(a) { var k = (candById[a.candidateId] || {}).source || 'Qeyd olunmayıb'; sources[k] = sources[k] || { source: k, applications: 0, hires: 0 }; return sources[k]; }
+    Ap.forEach(function (a) { srcRow(a).applications++; });
+    hires.forEach(function (a) { srcRow(a).hires++; });
     var rejectReasons = {};
     A.filter(function (a) { return a.stage === 'İmtina' && inRange_(toDay_(a.stageChangedAt), rFrom, rTo); }).forEach(function (a) {
-      var key = (a.rejectBy || '?') + ': ' + (a.rejectReason || '?');
+      var key = (a.rejectBy === 'Biz' ? 'Şirkət' : 'Namizəd') + ': ' + (a.rejectReason || '?');
       rejectReasons[key] = (rejectReasons[key] || 0) + 1;
     });
-
+    var active = V.filter(function (v) { return v.status === 'Açıq' || v.status === 'Dayandırılıb'; });
     return {
       metrics: metrics, total: total, enough: enough,
       info: {
-        activeVacancies: V.filter(function (v) { return v.status === 'Açıq' || v.status === 'Dayandırılıb'; }).length,
+        activeVacancies: active.length,
+        activeMain: rid === 'TEAM' ? active.length : active.filter(function (v) { return v.recruiterId === rid; }).length,
+        activeAssist: rid === 'TEAM' ? 0 : active.filter(function (v) { return v.recruiterId !== rid; }).length,
         newVacancies: V.filter(function (v) { return inRange_(v.openedAt, rFrom, rTo); }).length,
         closedVacancies: closed.length,
         interviews: Mp.length, attended: attended.length, noShows: noShow,
+        generalInterviews: Mp.filter(function (m) { return !m.vacancyId; }).length,
         totalMinutes: minutes, avgMinutes: timed ? Math.round(minutes / timed) : null,
         hires: hires.length, interviewsPerHire: hires.length ? round1_(attended.length / hires.length) : null,
         funnel: funnel,
@@ -1051,64 +1207,51 @@ function computePerformance_(data, s, opt) {
     };
   }
 
-  function monthsBack(n) {
-    var out = [], base = to.slice(0, 7) + '-01';
-    for (var i = n - 1; i >= 0; i--) {
-      var start = addMonths_(base, -i);
-      var end = addDays_(addMonths_(start, 1), -1);
-      out.push({ label: start.slice(0, 7), from: start, to: end });
-    }
-    return out;
+  var months = [];
+  var base = to.slice(0, 7) + '-01';
+  for (var i = 5; i >= 0; i--) {
+    var start = addMonths_(base, -i);
+    months.push({ label: start.slice(0, 7), from: start, to: addDays_(addMonths_(start, 1), -1) });
   }
-  var months = monthsBack(6);
-
+  function build(rid, name) {
+    var r = forRecruiter(rid, from, to);
+    r.recruiterId = rid; r.name = name;
+    r.trend = months.map(function (mo) { var x = forRecruiter(rid, mo.from, mo.to); return { month: mo.label, total: x.total, hires: x.info.hires }; });
+    return r;
+  }
   var rows = opt.recruiterIds.map(function (rid) {
     var u = usersById[rid] || { fullName: rid };
-    var r = forRecruiter(rid, from, to);
-    r.recruiterId = rid; r.name = u.fullName; r.active = u.active === 'true';
-    r.trend = months.map(function (mo) { var x = forRecruiter(rid, mo.from, mo.to); return { month: mo.label, total: x.total }; });
+    var r = build(rid, u.fullName);
+    r.active = u.active === 'true';
+    r.role = u.role;
     return r;
   }).filter(function (r) {
-    var u = usersById[r.recruiterId] || {};
     var hasData = r.info.activeVacancies || r.info.interviews || r.info.closedVacancies;
-    return hasData || (r.active && u.role !== 'admin');
+    return hasData || (r.active && r.role !== 'admin') || opt.recruiterIds.length === 1;
   });
-
   rows.sort(function (a, b) { return (b.total === null ? -1 : b.total) - (a.total === null ? -1 : a.total); });
-  return { from: from, to: to, rows: rows, weights: W, targets: s.targets };
+  var team = opt.includeTeam ? build('TEAM', 'Komanda üzrə ümumi') : null;
+  return { from: from, to: to, rows: rows, team: team, weights: W, targets: s.targets, assistantShare: s.assistantShare };
 }
-
-function avg_(arr) { if (!arr.length) return null; var s = 0; arr.forEach(function (x) { s += x; }); return s / arr.length; }
 
 /* ======================= QURAŞDIRMA (redaktordan işə salın) ======================= */
 
-/**
- * Bir dəfə işə salın: baza vərəqlərini yaradır və admin istifadəçi açır.
- * Admin parolu "Execution log"-da göstəriləcək.
- */
+/** Bir dəfə işə salın: baza vərəqlərini yaradır və admin istifadəçi açır. */
 function platformaQur() {
-  var ss = ss_();
-  Object.keys(SCHEMA).forEach(function (name) {
-    var full = APP.PREFIX + name;
-    var sh = ss.getSheetByName(full);
-    if (!sh) sh = ss.insertSheet(full);
-    var cols = SCHEMA[name];
-    if (sh.getMaxColumns() < cols.length) sh.insertColumnsAfter(sh.getMaxColumns(), cols.length - sh.getMaxColumns());
-    sh.getRange(1, 1, sh.getMaxRows(), cols.length).setNumberFormat('@');
-    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold').setBackground('#e8eef7');
-    sh.setFrozenRows(1);
-  });
+  Object.keys(SCHEMA).forEach(function (name) { sheet_(name, true); });
   resetCache_();
+  upgradeSchema_();
   var users = T_('Users');
   var out = 'Baza hazırdır.';
   if (!users.all().length) {
     var pw = randomPassword_();
     var salt = newSalt_();
-    users.insert({ id: 'U-0001', username: 'admin', fullName: 'Administrator', role: 'admin', salt: salt, hash: hash_(pw, salt), active: 'true', mustChange: 'true', failedCount: 0, lockedUntil: '', createdAt: nowIso_() });
+    users.insert({ id: 'U-0001', username: 'admin', fullName: 'Administrator', role: 'admin', salt: salt, hash: hash_(pw, salt), active: 'true', mustChange: 'true', failedCount: 0, lockedUntil: '', createdAt: nowIso_(), tokensValidAfter: '' });
     out += '\nAdmin istifadəçi adı: admin\nMüvəqqəti parol: ' + pw + '\n(İlk girişdə parolu dəyişməyiniz istəniləcək.)';
   }
+  try { CacheService.getScriptCache().remove('schema_v'); } catch (e) { /* */ }
   Logger.log(out);
-  try { SpreadsheetApp.getUi().alert(out); } catch (e) { /* redaktordan işə salındıqda UI olmaya bilər */ }
+  try { SpreadsheetApp.getUi().alert(out); } catch (e) { /* UI olmaya bilər */ }
   return out;
 }
 
@@ -1118,8 +1261,7 @@ function adminParolunuSifirla() {
   var u = T_('Users').find(function (r) { return r.role === 'admin' && r.active === 'true'; });
   if (!u) throw new Error('Aktiv admin tapılmadı.');
   var pw = randomPassword_();
-  var salt = newSalt_();
-  T_('Users').update(u.id, { salt: salt, hash: hash_(pw, salt), mustChange: 'true', failedCount: 0, lockedUntil: '' });
+  setPassword_(u.id, pw, true);
   var msg = 'İstifadəçi: ' + u.username + '\nYeni müvəqqəti parol: ' + pw;
   Logger.log(msg);
   return msg;
@@ -1131,7 +1273,6 @@ function kohneMelumatlariKocur() {
   var ss = ss_();
   var ctx = { user: T_('Users').find(function (r) { return r.role === 'admin'; }) };
   var log = [];
-
   function oldDate(v) {
     if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, tz_(), 'yyyy-MM-dd');
     var m = String(v || '').trim().match(/^(\d{1,2})[.\/](\d{1,2})[.\/](\d{2,4})$/);
@@ -1156,34 +1297,28 @@ function kohneMelumatlariKocur() {
     var i = 1; while (T_('Users').find(function (r) { return r.username === uname; })) uname = base + (++i);
     var salt = newSalt_();
     var id = T_('Users').nextId();
-    T_('Users').insert({ id: id, username: uname, fullName: name, role: 'recruiter', salt: salt, hash: hash_(randomPassword_(), salt), active: 'true', mustChange: 'true', failedCount: 0, lockedUntil: '', createdAt: nowIso_() });
-    log.push('Yeni istifadəçi: ' + name + ' (' + uname + ') — parolu Admin bölməsindən sıfırlayın.');
+    T_('Users').insert({ id: id, username: uname, fullName: name, role: 'recruiter', salt: salt, hash: hash_(randomPassword_(), salt), active: 'true', mustChange: 'true', failedCount: 0, lockedUntil: '', createdAt: nowIso_(), tokensValidAfter: '' });
+    log.push('Yeni istifadəçi: ' + name + ' (' + uname + ') — parolu Admin bölməsindən təyin edin.');
     return T_('Users').get(id);
   }
-
-  // Vakansiyalar
   var vsh = ss.getSheetByName('Vakansiyalar bazası');
   var vacByTitle = {};
   if (vsh && vsh.getLastRow() > 1) {
     vsh.getRange(2, 1, vsh.getLastRow() - 1, 10).getValues().forEach(function (r) {
       if (!r[5]) return;
       var rec = userByName(r[4]);
-      var opened = oldDate(r[9]) || todayStr_();
       var id = T_('Vacancies').nextId();
-      var sal = String(r[6] || '');
-      var nums = (sal.replace(/\s/g, '').match(/\d+/g) || []).map(Number);
+      var nums = (String(r[6] || '').replace(/\s/g, '').match(/\d+/g) || []).map(Number);
       T_('Vacancies').insert({
-        id: id, company: r[1], department: r[2], hiringManager: r[3], recruiterId: rec.id, title: String(r[5]).trim(), headcount: 1,
+        id: id, company: r[1], department: r[2], hiringManager: r[3], recruiterId: rec.id, assistants: '[]', hasTask: 'true', title: String(r[5]).trim(), headcount: 1,
         salaryMin: nums.length ? nums[0] : '', salaryMax: nums.length ? nums[nums.length - 1] : '', difficulty: 'Orta', priority: 'Normal', minScore: '',
-        openedAt: opened, deadline: oldDate(r[7]), status: 'Açıq', pausedSince: '', pausedDays: 0, closedAt: '', note: r[8] || '',
+        openedAt: oldDate(r[9]) || todayStr_(), deadline: oldDate(r[7]), status: 'Açıq', pausedSince: '', pausedDays: 0, closedAt: '', note: r[8] || '',
         createdAt: nowIso_(), createdBy: ctx.user.id, updatedAt: nowIso_()
       });
       vacByTitle[String(r[5]).trim().toLowerCase() + '|' + String(r[1]).trim().toLowerCase()] = id;
       log.push('Vakansiya: ' + r[5] + ' → ' + id);
     });
   }
-
-  // Müsahibələr
   var msh = ss.getSheetByName('Müsahibələr bazası');
   if (msh && msh.getLastRow() > 1) {
     msh.getRange(2, 1, msh.getLastRow() - 1, 24).getValues().forEach(function (r) {
@@ -1194,14 +1329,13 @@ function kohneMelumatlariKocur() {
       var rec = userByName(String(r[3]).split(/[;,]/)[0]);
       if (!vid) {
         vid = T_('Vacancies').nextId();
-        T_('Vacancies').insert({ id: vid, company: r[1], department: '', hiringManager: String(r[4] || '').split(/[;,]/)[0], recruiterId: rec.id, title: String(r[5]).trim(), headcount: 1, salaryMin: '', salaryMax: firstNum(r[6]), difficulty: 'Orta', priority: 'Normal', minScore: '', openedAt: oldDate(r[11]) || todayStr_(), deadline: '', status: 'Açıq', pausedSince: '', pausedDays: 0, closedAt: '', note: 'Köhnə müsahibə bazasından yaradıldı', createdAt: nowIso_(), createdBy: ctx.user.id, updatedAt: nowIso_() });
+        T_('Vacancies').insert({ id: vid, company: r[1], department: '', hiringManager: String(r[4] || '').split(/[;,]/)[0], recruiterId: rec.id, assistants: '[]', hasTask: 'true', title: String(r[5]).trim(), headcount: 1, salaryMin: '', salaryMax: firstNum(r[6]), difficulty: 'Orta', priority: 'Normal', minScore: '', openedAt: oldDate(r[11]) || todayStr_(), deadline: '', status: 'Açıq', pausedSince: '', pausedDays: 0, closedAt: '', note: 'Köhnə müsahibə bazasından yaradıldı', createdAt: nowIso_(), createdBy: ctx.user.id, updatedAt: nowIso_() });
         vacByTitle[key] = vid;
         log.push('Vakansiya (müsahibədən): ' + r[5] + ' → ' + vid);
       }
       var cand = T_('Candidates').find(function (c) { return c.fullName.trim().toLowerCase() === candName.toLowerCase(); });
       if (!cand) {
-        var cid = T_('Candidates').nextId();
-        cand = T_('Candidates').insert({ id: cid, fullName: candName, phone: '', email: '', cvUrl: '', source: r[13] || '', sourceNote: r[14] || '', salaryExpectation: firstNum(r[7]), note: '', createdAt: nowIso_(), createdBy: ctx.user.id });
+        cand = T_('Candidates').insert({ id: T_('Candidates').nextId(), fullName: candName, phone: '', email: '', cvUrl: '', source: r[13] || '', sourceNote: r[14] || '', salaryExpectation: firstNum(r[7]), note: '', createdAt: nowIso_(), createdBy: ctx.user.id });
       }
       var app = T_('Applications').find(function (a) { return a.vacancyId === vid && a.candidateId === cand.id; });
       var mDate = oldDate(r[11]);
@@ -1210,9 +1344,8 @@ function kohneMelumatlariKocur() {
         var hiredStatus = String(r[22] || '');
         var stage = /qəbul edildi/i.test(hiredStatus) ? 'İşə qəbul' : (/uyğun görülmədi/i.test(hiredStatus) || r[20] === 'Bəyənilmədi' || r[15] === 'İştirak etməyib') ? 'İmtina' : 'Müsahibə';
         var hireDate = oldDate(r[23]);
-        var aid = T_('Applications').nextId();
         app = T_('Applications').insert({
-          id: aid, vacancyId: vid, candidateId: cand.id, recruiterId: rec.id, stage: stage, stageChangedAt: now,
+          id: T_('Applications').nextId(), vacancyId: vid, candidateId: cand.id, recruiterId: rec.id, stage: stage, stageChangedAt: now,
           stageHistory: JSON.stringify([{ stage: 'Müsahibə', at: now, by: ctx.user.id }].concat(stage !== 'Müsahibə' ? [{ stage: stage, at: now, by: ctx.user.id }] : [])),
           rejectBy: stage === 'İmtina' ? (r[15] === 'İştirak etməyib' ? 'Namizəd' : 'Biz') : '',
           rejectReason: stage === 'İmtina' ? (r[15] === 'İştirak etməyib' ? 'Əlaqə saxlamadı' : 'Peşəkar bilik kifayət deyil') : '',
