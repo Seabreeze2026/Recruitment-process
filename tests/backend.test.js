@@ -270,6 +270,75 @@ ok('parametrlər (köməkçi payı) dəyişir', () => {
   must(call('saveSettings', { assistantShare: 30 }, adminToken));
 });
 
+console.log('Keçmiş vakansiya, toplu CV idxalı və toplu status');
+let hv, bulkApps;
+ok('keçmiş vakansiya: ümumi müraciət sayı (170) və köhnə tarixlər', () => {
+  const d = must(call('saveVacancy', { title: 'Satış təmsilçisi (köhnə)', company: 'BREEZE HOTEL MMC', openedAt: daysAgo(28), deadline: daysAgo(8), applicantsTotal: '170', historical: true, hasTask: false }, recToken));
+  hv = d.id;
+  const v = d.bundle.vacancies.find(x => x.id === hv);
+  assert.strictEqual(v.applicantsTotal, '170'); assert.strictEqual(v.historical, 'true');
+});
+ok('CV-lərdən toplu idxal: 22 sətir → yeni, mövcud və dublikatlar düzgün ayrılır', () => {
+  const items = [];
+  for (let i = 0; i < 20; i++) items.push({ fullName: 'Namizəd ' + (i + 1), phone: '05011100' + String(i).padStart(2, '0'), fileName: 'cv' + i + '.pdf' });
+  items.push({ fullName: 'Y. Sadıqzadə', phone: '+994 50 123 45 67' });      // bazada var (telefon)
+  items.push({ fullName: 'Namizəd 1 təkrar', phone: '050 111 00 00' });      // eyni partiyada təkrar
+  items.push({ fullName: '', phone: '' });                                   // ad yoxdur
+  const r = must(call('bulkImportCandidates', { vacancyId: hv, items, source: 'Jobsearch', date: daysAgo(25) }, recToken));
+  assert.strictEqual(r.created, 20); assert.strictEqual(r.linked, 2); assert.strictEqual(r.already, 1); assert.strictEqual(r.added, 21);
+  assert.strictEqual(r.errors.length, 1);
+  bulkApps = r.bundle.applications.filter(a => a.vacancyId === hv);
+  assert.strictEqual(bulkApps.length, 21);
+  assert.strictEqual(sandbox.toDay_(bulkApps[0].createdAt), daysAgo(25));
+  const c = r.bundle.candidates.find(x => x.fullName === 'Namizəd 5');
+  assert.strictEqual(c.source, 'Jobsearch'); assert.match(c.sourceNote, /cv4\.pdf/);
+});
+ok('kənar recruiter toplu idxal edə bilmir', () => fails(call('bulkImportCandidates', { vacancyId: hv, items: [{ fullName: 'X' }] }, rec3Token), /icazəniz yoxdur/));
+ok('toplu: 15 nəfər imtina (səbəblə), 6 nəfər növbəti mərhələyə', () => {
+  const ids = bulkApps.map(a => a.id);
+  const rj = must(call('bulkUpdateApplications', { ids: ids.slice(0, 15), mode: 'reject', rejectBy: 'Biz', rejectReason: 'Təcrübə kifayət deyil', date: daysAgo(20) }, recToken));
+  assert.strictEqual(rj.done, 15);
+  const nx = must(call('bulkUpdateApplications', { ids: ids.slice(15), mode: 'next', date: daysAgo(18) }, recToken));
+  assert.strictEqual(nx.done, 6);
+  const apps = nx.bundle.applications.filter(a => a.vacancyId === hv);
+  assert.strictEqual(apps.filter(a => a.stage === 'İmtina').length, 15);
+  assert.strictEqual(apps.filter(a => a.stage === 'İlkin söhbət').length, 6);
+  const h = JSON.parse(apps.find(a => a.stage === 'İlkin söhbət').stageHistory);
+  assert.strictEqual(sandbox.toDay_(h[1].at), daysAgo(18));
+  fails(call('bulkUpdateApplications', { ids: [], mode: 'next' }, recToken), /seçilməyib/);
+});
+ok('keçmiş vakansiyada mərhələ atlamaq olar, adi vakansiyada yox', () => {
+  const ids = bulkApps.slice(15, 17).map(a => a.id);
+  const r = must(call('bulkUpdateApplications', { ids, mode: 'stage', stage: 'Final', date: daysAgo(15) }, recToken));
+  assert.strictEqual(r.done, 2);
+  const nx = must(call('bulkUpdateApplications', { ids, mode: 'next' }, recToken));
+  assert.strictEqual(nx.done, 0); assert.match(nx.skipped[0].reason, /Təklif/);
+  fails(call('bulkUpdateApplications', { ids, mode: 'stage', stage: 'Təklif' }, recToken), /toplu keçid mümkün deyil/);
+});
+ok('keçmiş vakansiyada təklif/işə qəbul köhnə tarixlə, bağlanma tarixi seçilir', () => {
+  const id = bulkApps[15].id;
+  must(call('updateApplication', { id, stage: 'Təklif', fields: { offerDate: daysAgo(12), offerSalary: 900 }, date: daysAgo(12) }, recToken));
+  must(call('updateApplication', { id, stage: 'İşə qəbul', fields: { offerResponseDate: daysAgo(11), hireDate: daysAgo(10) }, date: daysAgo(11) }, recToken));
+  fails(call('setVacancyStatus', { id: hv, status: 'Bağlandı', date: sandbox.addDays_(today, 3) }, recToken), /Gələcək/);
+  const b = must(call('setVacancyStatus', { id: hv, status: 'Bağlandı', date: daysAgo(10) }, recToken)).bundle;
+  assert.strictEqual(b.vacancies.find(v => v.id === hv).closedAt, daysAgo(10));
+});
+ok('keçmiş vakansiyanın müsahibələri "vaxtında yazma"ya təsir etmir, ümumi müraciət sayı performansda görünür', () => {
+  const before = must(call('performance', { from: daysAgo(30), to: today }, adminToken)).rows.find(r => r.recruiterId === recId);
+  must(call('saveInterview', { applicationId: bulkApps[16].id, date: daysAgo(16), startTime: '10:00', endTime: '10:30', attendance: 'İştirak edib', result: 'Bəyənildi' }, recToken));
+  const after = must(call('performance', { from: daysAgo(30), to: today }, adminToken)).rows.find(r => r.recruiterId === recId);
+  assert.strictEqual(after.metrics.P7.n, before.metrics.P7.n);
+  assert.strictEqual(after.info.interviews, before.info.interviews + 1);
+  assert.ok(after.info.applicantsTotal >= 170);
+});
+ok('adi vakansiyada köhnə tarix nəzərə alınmır', () => {
+  const v = must(call('loadAll', {}, recToken)).vacancies.find(x => x.title === 'Sürücü');
+  must(call('setVacancyStatus', { id: v.id, status: 'Dayandırılıb', date: daysAgo(3) }, recToken));
+  const vv = must(call('loadAll', {}, recToken)).vacancies.find(x => x.id === v.id);
+  assert.strictEqual(vv.pausedSince, today);
+  must(call('setVacancyStatus', { id: v.id, status: 'Açıq' }, recToken));
+});
+
 console.log('Məni xatırla (cihaz açarı)');
 ok('"Məni xatırla" ilə cihaz açarı verilir, çıxışdan sonra parolsuz giriş olur', () => {
   const l = must(call('login', { username: 'emiliya', password: 'Emiliya2026', remember: true }));
@@ -339,7 +408,7 @@ ok('tarixə çevrilmiş bal, vaxt və TRUE avtomatik düzəlir', () => {
   assert.strictEqual(e2.sandbox.T_('Scorecards').get('Q-0001').average, '3.6');
   assert.strictEqual(e2.sandbox.T_('Interviews').get('M-0001').startTime, '11:39');
   assert.strictEqual(e2.sandbox.T_('Users').all()[0].active, 'true');
-  assert.strictEqual(e2.sandbox.T_('Settings').get('_schema').value, '2');
+  assert.strictEqual(e2.sandbox.T_('Settings').get('_schema').value, String(e2.sandbox.APP.SCHEMA_VERSION));
 });
 ok('köhnə vərəqlərdən köçürmə', () => {
   const e2 = createEnv();

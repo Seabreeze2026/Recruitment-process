@@ -16,6 +16,7 @@ function createSheet(name) {
     getMaxColumns: () => maxCols,
     getMaxRows: () => maxRows,
     insertColumnsAfter: (a, n) => { maxCols += n; },
+    insertRowsAfter: (a, n) => { maxRows += n; },
     setFrozenRows: () => {},
     getLastRow: () => {
       for (let i = data.length - 1; i >= 0; i--) if (data[i] && data[i].some(v => v !== '' && v != null)) return i + 1;

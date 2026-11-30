@@ -28,12 +28,13 @@
 
   /* ======================= VƏZİYYƏT ======================= */
   const S = {
-    data: null, ix: {}, perf: null, audit: null, ui: { dd: null, tip: 0, tipTimer: null },
+    data: null, ix: {}, perf: null, audit: null, ui: { dd: null, tip: 0, tipTimer: null }, sel: new Set(), selVac: null,
     f: {
       dash: { months: 6 },
       vac: { q: '', status: 'Aktiv', company: '', rec: '', role: '' },
       cand: { q: '', source: '' },
       board: { vac: '' },
+      vd: { stage: '' },
       int: { mode: 'list', status: 'all', kind: '', q: '', week: null },
       perf: { preset: 'month', from: '', to: '', company: '', sel: '' },
       admin: { tab: 'users' }
@@ -139,6 +140,9 @@
   const isMember = (v) => !!v && (isAdmin() || isMain(v) || assistantsOf(v).includes(S.data.user.id));
   const canManage = (v) => !!v && (isAdmin() || isMain(v));
   const stagesFor = (v) => STAGES.filter(s => s !== 'Tapşırıq' || !v || v.hasTask !== 'false');
+  const isHist = (v) => !!v && v.historical === 'true';
+  // vakansiya üzrə ümumi müraciət: yazılmış say və ya sistemdəki qeydlər (hansı çoxdursa)
+  const applicantsOf = (v) => Math.max(parseInt(v.applicantsTotal, 10) || 0, S.data.applications.filter(a => a.vacancyId === v.id).length);
   const flowFor = (v) => stagesFor(v).filter(s => s !== 'İmtina');
   const canEditInt = (m) => !!m && (isAdmin() || (m.vacancyId ? isMember(S.ix.vac[m.vacancyId]) : (m.recruiterId === S.data.user.id || m.createdBy === S.data.user.id)));
   const recruiters = () => S.data.users.filter(u => u.active && u.role !== 'admin');
@@ -564,7 +568,9 @@
     const activeAt = (end) => d.vacancies.filter(v => v.status !== 'Ləğv edildi' && v.openedAt <= end && (!v.closedAt || v.closedAt > end)).length;
     const active = d.vacancies.filter(v => v.status === 'Açıq' || v.status === 'Dayandırılıb').length;
     const activeSeries = months6.map(m => m === ym ? active : activeAt(monthEnd(m)));
-    const appSeries = months6.map(m => d.applications.filter(a => toDay(a.createdAt).slice(0, 7) === m).length);
+    // müraciətlər: sistemdəki qeydlər + vakansiyada yazılmış ümumi saydan artıq qalan hissə (açılış ayına)
+    const extra = {}; d.vacancies.forEach(v => { const rest = (parseInt(v.applicantsTotal, 10) || 0) - appsOfVac(v.id).length; if (rest > 0) { const k = (v.openedAt || '').slice(0, 7); extra[k] = (extra[k] || 0) + rest; } });
+    const appSeries = months6.map(m => d.applications.filter(a => toDay(a.createdAt).slice(0, 7) === m).length + (extra[m] || 0));
     const hireSeries = months6.map(m => d.applications.filter(a => a.stage === 'İşə qəbul' && (a.hireDate || '').slice(0, 7) === m).length);
     const intSeries = months6.map(m => d.interviews.filter(x => x.date.slice(0, 7) === m).length);
     const upcoming = d.interviews.filter(m => !m.attendance && m.date >= t).length;
@@ -640,7 +646,7 @@
         <select data-filter="vac.company">${opts(s.companies, f.company, 'Bütün şirkətlər')}</select>
         ${isAdmin() ? `<select data-filter="vac.rec">${opts(recruiters().map(u => ({ value: u.id, label: u.fullName })), f.rec, 'Bütün recruiterlər')}</select>` : `<select data-filter="vac.role">${opts([{ value: 'main', label: 'Əsas recruiter olduğum' }, { value: 'assist', label: 'Köməkçi olduğum' }], f.role, 'Bütün vakansiyalarım')}</select>`}
       </div>
-      ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Vakansiya</th><th>Şirkət / bölmə</th><th>Komanda</th><th class="right">Namizəd</th><th class="right">Qəbul / plan</th><th>Açılıb</th><th>Son tarix</th><th class="right">Gün</th><th>Status</th></tr></thead><tbody>
+      ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Vakansiya</th><th>Şirkət / bölmə</th><th>Komanda</th><th class="right">Müraciət</th><th class="right">Prosesdə</th><th class="right">Qəbul / plan</th><th>Açılıb</th><th>Son tarix</th><th class="right">Gün</th><th>Status</th></tr></thead><tbody>
       ${list.map(v => {
         const apps = appsOfVac(v.id);
         const hired = apps.filter(a => a.stage === 'İşə qəbul').length;
@@ -648,9 +654,9 @@
         const openDays = Math.max(0, (days(v.openedAt, v.closedAt || t) || 0) - (+v.pausedDays || 0));
         const late = v.status === 'Açıq' && isDate(v.deadline) && v.deadline < t;
         return `<tr class="click" data-act="goHref" data-href="#/vacancy/${esc(v.id)}">
-          <td class="muted nowrap">${esc(v.id)}</td><td><b>${esc(v.title)}</b>${v.priority === 'Təcili' || v.priority === 'Yüksək' ? ` <span class="badge ${v.priority === 'Təcili' ? 'b-bad' : 'b-warn'}">${esc(v.priority)}</span>` : ''}${!isAdmin() && !isMain(v) ? ' <span class="badge b-purple">Köməkçi</span>' : ''}</td>
+          <td class="muted nowrap">${esc(v.id)}</td><td><b>${esc(v.title)}</b>${isHist(v) ? ' <span class="badge b-purple">Keçmiş</span>' : ''}${v.priority === 'Təcili' || v.priority === 'Yüksək' ? ` <span class="badge ${v.priority === 'Təcili' ? 'b-bad' : 'b-warn'}">${esc(v.priority)}</span>` : ''}${!isAdmin() && !isMain(v) ? ' <span class="badge b-purple">Köməkçi</span>' : ''}</td>
           <td>${esc(v.company)}<div class="muted small">${esc(v.department)}</div></td><td>${teamAvatars(v)}</td>
-          <td class="right num">${activeApps}<span class="muted"> / ${apps.length}</span></td><td class="right num">${hired} / ${esc(v.headcount)}</td>
+          <td class="right num">${applicantsOf(v)}</td><td class="right num">${activeApps}</td><td class="right num">${hired} / ${esc(v.headcount)}</td>
           <td class="nowrap">${fmtD(v.openedAt)}</td><td class="nowrap" ${late ? 'style="color:var(--bad);font-weight:650"' : ''}>${fmtD(v.deadline)}</td><td class="right num">${openDays}</td><td>${statusBadge(v.status)}</td></tr>`;
       }).join('')}</tbody></table></div>` : '<div class="empty">Vakansiya tapılmadı.</div>'}</div>`;
   }
@@ -673,10 +679,13 @@
       'Bağlandı': sb('Açıq', 'Yenidən aç'), 'Ləğv edildi': sb('Açıq', 'Yenidən aç')
     }[v.status];
     const counts = stagesFor(v).map(st => ({ st, n: apps.filter(a => a.stage === st).length }));
-    return topbar(`${esc(v.title)} ${statusBadge(v.status)}`, `<a href="#/vacancies">Vakansiyalar</a> / ${esc(v.id)} · ${esc(v.company)}${v.department ? ' · ' + esc(v.department) : ''}`) + `
+    const canAdd = member && (v.status === 'Açıq' || isHist(v));
+    return topbar(`${esc(v.title)} ${statusBadge(v.status)}${isHist(v) ? ' <span class="badge b-purple">Keçmiş vakansiya</span>' : ''}`, `<a href="#/vacancies">Vakansiyalar</a> / ${esc(v.id)} · ${esc(v.company)}${v.department ? ' · ' + esc(v.department) : ''}`) + `
       <div class="page-head"><div></div><div class="actions">${manage ? `<button class="btn" data-act="editVacancy" data-id="${v.id}">Redaktə et</button>` : ''}${statusBtns}
-        ${member && v.status === 'Açıq' ? `<button class="btn btn-primary" data-act="addToVacancy" data-id="${v.id}">+ Namizəd əlavə et</button>` : ''}</div></div>
+        ${canAdd ? `<button class="btn" data-act="addToVacancy" data-id="${v.id}">+ Namizəd</button><button class="btn btn-primary" data-act="cvUpload" data-id="${v.id}">⇪ CV-ləri yüklə</button>` : ''}</div></div>
+      ${isHist(v) ? '<div class="info-box" style="margin-bottom:16px"><b>Keçmiş vakansiya:</b> məlumatı real tarixlərlə daxil edin — mərhələ dəyişəndə tarix soruşulur və mərhələ atlamaq olar. Bu vakansiyanın müsahibələri "Nəticələrin vaxtında yazılması" göstəricisinə təsir etmir.</div>' : ''}
       ${!manage && member ? '<div class="info-box" style="margin-bottom:16px">Bu vakansiyada köməkçi recruitersiniz: namizəd əlavə edə, müsahibə apara və mərhələləri dəyişə bilərsiniz. Vakansiyanın özünü yalnız əsas recruiter dəyişir.</div>' : ''}
+      ${funnelStrip(v, apps)}
       <div class="grid grid-3" style="margin-bottom:20px">
         <div class="card card-pad"><h3 style="margin-bottom:12px">Komanda</h3>
           ${noRecruiter(v) ? `<div class="hint-box" style="margin-bottom:10px">Bu vakansiyaya recruiter təyin olunmayıb. ${manage ? '"Redaktə et" ilə əsas recruiter seçin.' : ''}</div>` : ''}
@@ -696,10 +705,7 @@
             : `<div style="margin-bottom:8px"><span class="badge b-warn">Gözlənilir</span> <b>${esc(x.managerName)}</b><div><button type="button" class="btn-link small" data-act="showLink" data-token="${esc(x.linkToken)}" data-who="${esc(x.managerName)}" data-kind="sat">Linki göstər</button> · <button type="button" class="btn-link small" data-act="cancelLink" data-id="${esc(x.id)}" data-kind="sat">Ləğv et</button></div></div>`).join('')
             : `<p class="muted small" style="margin-top:0">Vakansiya bağlananda rəhbərə 1 sualdan ibarət link göndərilir.</p>`}
           ${member && v.status === 'Bağlandı' && !sat.length ? `<button class="btn btn-sm" data-act="satLink" data-id="${v.id}">Məmnuniyyət linki yarat</button>` : ''}</div></div>
-      <div class="card" style="margin-bottom:20px"><div class="card-head bordered"><h3>Namizədlər</h3><div class="actions small">${counts.filter(c => c.n).map(c => `<span class="badge">${esc(c.st)}: ${c.n}</span>`).join('')}<a class="btn btn-sm" href="#/board" data-act="boardFor" data-id="${v.id}">Lövhədə aç</a></div></div>
-        ${apps.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Namizəd</th><th>Mərhələ</th><th class="right">Mərhələdə</th><th>Son müsahibə</th><th>Qiymət</th><th>Mənbə</th></tr></thead><tbody>
-        ${apps.map(a => { const c = S.ix.cand[a.candidateId] || {}; const last = intsOfApp(a.id).slice(-1)[0]; return `<tr class="click" data-act="openApp" data-id="${a.id}"><td><b>${esc(c.fullName)}</b><div class="muted small">${esc(c.phone || '')}</div></td><td>${stageBadge(a.stage)}</td><td class="right num">${days(a.stageChangedAt, t)} gün</td><td>${last ? fmtD(last.date) + ' ' + attBadge(last) : '—'}</td><td>${scoreChip(appAvg(a.id), v) || '—'}</td><td class="small">${esc(c.source || '—')}</td></tr>`; }).join('')}
-        </tbody></table></div>` : '<div class="empty">Hələ namizəd əlavə olunmayıb.</div>'}</div>
+      ${candidatesCard(v, apps, counts, member)}
       <div class="card"><div class="card-head bordered"><h3>Müsahibələr</h3></div>${ints.length ? interviewTable(ints, false) : '<div class="empty">Müsahibə yoxdur.</div>'}</div>`;
   }
 
@@ -717,6 +723,9 @@
         ${field('Struktur bölmə', `<select name="department">${opts(s.departments, v.department, 'Seçin…')}</select>`)}
         ${field('Vakansiyanı verən şəxs (rəhbər)', `<input name="hiringManager" value="${esc(v.hiringManager)}" placeholder="Ad, soyad">`)}
         ${field('Lazım olan say', `<input name="headcount" type="number" min="1" value="${esc(v.headcount || 1)}">`)}
+        ${field('Ümumi müraciət sayı (gələn CV-lərin sayı)', `<input name="applicantsTotal" type="number" min="0" value="${esc(v.applicantsTotal)}" placeholder="məs. 170">`)}
+        <div class="f" style="justify-content:flex-end"><label class="check"><input type="checkbox" name="historical" ${v.historical === 'true' ? 'checked' : ''}> Keçmiş (bitmiş) vakansiya — köhnə məlumatı daxil edirəm</label></div>
+        <div class="full muted small" style="margin-top:-6px">Ümumi müraciət sayını yazın (məs. 170), sonra yalnız seçilən namizədlərin CV-lərini yükləyin — hər biri "Müraciət" kimi qeyd olunacaq. Keçmiş vakansiyada mərhələlər real tarixlərlə qeyd olunur.</div>
         <div class="form-section">Komanda</div>
         ${field('Əsas recruiter (vakansiyanı aparır)', `<select name="recruiterId" id="mainSel">${opts(people.map(u => ({ value: u.id, label: u.fullName })), main, 'Seçin…')}</select>`, { req: 1 })}
         <div class="f"><span style="font-size:12.5px;font-weight:650;color:var(--ink-2)">Köməkçi recruiter(lər) — müəyyən mərhələlərdə dəstək olur</span>
@@ -755,8 +764,9 @@
     };
     let text = texts[status];
     if (status === 'Bağlandı' && !appsOfVac(id).some(a => a.stage === 'İşə qəbul')) text = '<b>Diqqət:</b> bu vakansiyada işə qəbul edilmiş namizəd yoxdur. Vakansiya doldurulmayıbsa, "Ləğv et" daha düzgündür.<br><br>' + text;
-    if (!(await confirmBox(`${v.title}: ${status}`, text, 'Təsdiq et', status === 'Ləğv edildi'))) return;
-    await act('setVacancyStatus', { id, status }, 'Status dəyişdi: ' + status).catch(e => toast(e.message, true));
+    const ans = await askMove(`${v.title}: ${status}`, text, 'Təsdiq et', v, status === 'Ləğv edildi', status === 'Açıq' ? null : v.closedAt);
+    if (!ans) return;
+    await act('setVacancyStatus', { id, status, date: ans.date }, 'Status dəyişdi: ' + status).catch(e => toast(e.message, true));
     if (status === 'Bağlandı') satLinkFlow(id);
   }
   function satLinkFlow(vid) {
@@ -768,6 +778,286 @@
       submitText: 'Link yarat',
       onSubmit: async (d) => { const res = await act('createSatisfactionLink', { vacancyId: vid, managerName: d.managerName }); setTimeout(() => showLink(res.token, d.managerName, 'sat'), 0); }
     });
+  }
+
+  /* ======================= TOPLU ƏMƏLİYYATLAR VƏ CV İDXALI ======================= */
+  // Təsdiq pəncərəsi; keçmiş vakansiyada tarix də soruşulur
+  function askMove(title, text, okText, v, danger, defDate) {
+    return new Promise((resolve) => {
+      let done = false;
+      const hist = isHist(v);
+      const m = modal({
+        title: esc(title), size: 'sm', submitText: okText || 'Təsdiq et', danger,
+        body: `<div style="font-size:14.5px">${text}</div>${hist ? `<div style="margin-top:14px">${field('Tarix (keçmiş vakansiya)', `<input type="date" name="date" value="${esc(defDate || today())}" max="${today()}">`, { req: 1 })}</div>` : ''}`,
+        onSubmit: (d) => {
+          if (hist && !isDate(d.date)) throw new Error('Tarixi seçin.');
+          done = true; resolve({ date: hist ? d.date : undefined });
+        }
+      });
+      const obs = new MutationObserver(() => { if (!document.body.contains(m.el)) { obs.disconnect(); if (!done) resolve(false); } });
+      obs.observe(document.body, { childList: true });
+    });
+  }
+  function reachedCount(apps, stage) {
+    const idx = STAGES.indexOf(stage);
+    return apps.filter(a => a.stage === stage || parseList(a.stageHistory).some(h => h.stage !== 'İmtina' && STAGES.indexOf(h.stage) >= idx) || (a.stage !== 'İmtina' && STAGES.indexOf(a.stage) >= idx)).length;
+  }
+  function funnelStrip(v, apps) {
+    const total = parseInt(v.applicantsTotal, 10) || 0;
+    const steps = [
+      { l: 'Ümumi müraciət', n: total || null, hint: total ? '' : 'yazılmayıb' },
+      { l: 'Seçilən (sistemdə)', n: apps.length },
+      { l: 'İlkin söhbət', n: reachedCount(apps, 'İlkin söhbət') },
+      { l: 'Müsahibə', n: reachedCount(apps, 'Müsahibə') },
+      { l: 'Təklif', n: reachedCount(apps, 'Təklif') },
+      { l: 'İşə qəbul', n: apps.filter(a => a.stage === 'İşə qəbul').length }
+    ];
+    return `<div class="card card-pad" style="margin-bottom:20px"><div style="display:flex;align-items:stretch;gap:8px;overflow-x:auto">${steps.map((st, i) => {
+      const prev = i > 0 ? steps[i - 1].n : null;
+      const conv = prev && st.n != null ? Math.round(st.n / prev * 100) : null;
+      return `${i ? `<div style="display:flex;flex-direction:column;justify-content:center;align-items:center;color:var(--ink-3);min-width:34px;font-size:11px">${conv != null ? conv + '%' : ''}<span style="font-size:18px">→</span></div>` : ''}
+        <div style="flex:1;min-width:110px;background:${i === 0 ? 'var(--accent-soft)' : '#f6f9fb'};border-radius:12px;padding:12px 14px"><div class="muted small">${esc(st.l)}</div><div style="font-size:24px;font-weight:700">${st.n == null ? '—' : st.n}</div>${st.hint ? `<div class="small muted">${esc(st.hint)}</div>` : ''}</div>`;
+    }).join('')}</div></div>`;
+  }
+  function candidatesCard(v, apps, counts, member) {
+    const t = today(), f = S.f.vd;
+    if (S.selVac !== v.id) { S.sel = new Set(); S.selVac = v.id; f.stage = ''; }
+    const list = f.stage ? apps.filter(a => a.stage === f.stage) : apps;
+    const allSel = list.length && list.every(a => S.sel.has(a.id));
+    const n = S.sel.size;
+    const bar = member && n ? `<div class="move-bar" style="margin:0;border-radius:0;border-left:none;border-right:none;background:#eef7f8">
+        <b>Seçilən: ${n}</b><span class="sep"></span>
+        <button class="btn btn-primary btn-sm" data-act="bulkNext">Növbəti mərhələyə →</button>
+        ${isHist(v) ? `<button class="btn btn-sm" data-act="bulkStage">Mərhələyə keçir…</button>` : ''}
+        <button class="btn btn-danger btn-sm" data-act="bulkReject">İmtina</button>
+        <button class="btn btn-sm" style="margin-left:auto" data-act="selClear">Seçimi təmizlə</button></div>` : '';
+    return `<div class="card" style="margin-bottom:20px"><div class="card-head bordered"><h3>Namizədlər</h3><div class="actions small">
+        <button class="btn btn-sm ${!f.stage ? 'btn-primary' : ''}" data-act="vdStage" data-stage="">Hamısı (${apps.length})</button>
+        ${counts.filter(c => c.n).map(c => `<button class="btn btn-sm ${f.stage === c.st ? 'btn-primary' : ''}" data-act="vdStage" data-stage="${esc(c.st)}">${esc(c.st)}: ${c.n}</button>`).join('')}
+        <a class="btn btn-sm" href="#/board" data-act="boardFor" data-id="${v.id}">Lövhədə aç</a></div></div>
+      ${bar}
+      ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>${member ? `<th style="width:44px" data-act="selAll" data-on="${allSel ? '0' : '1'}"><input type="checkbox" ${allSel ? 'checked' : ''} aria-label="Hamısını seç"></th>` : ''}<th>Namizəd</th><th>Mərhələ</th><th class="right">${isHist(v) ? 'Mərhələ tarixi' : 'Mərhələdə'}</th><th>Son müsahibə</th><th>Qiymət</th><th>Mənbə</th></tr></thead><tbody>
+      ${list.map(a => { const c = S.ix.cand[a.candidateId] || {}; const last = intsOfApp(a.id).slice(-1)[0]; return `<tr class="click" data-act="openApp" data-id="${a.id}" ${S.sel.has(a.id) ? 'style="background:#f0f9fa"' : ''}>${member ? `<td data-act="selApp" data-id="${a.id}"><input type="checkbox" ${S.sel.has(a.id) ? 'checked' : ''} aria-label="Seç"></td>` : ''}<td><b>${esc(c.fullName)}</b><div class="muted small">${esc(c.phone || '')}${c.email ? ' · ' + esc(c.email) : ''}</div></td><td>${stageBadge(a.stage)}</td><td class="right num">${isHist(v) ? fmtD(a.stageChangedAt) : days(a.stageChangedAt, t) + ' gün'}</td><td>${last ? fmtD(last.date) + ' ' + attBadge(last) : '—'}</td><td>${scoreChip(appAvg(a.id), v) || '—'}</td><td class="small">${esc(c.source || '—')}</td></tr>`; }).join('')}
+      </tbody></table></div>` : `<div class="empty">${apps.length ? 'Bu mərhələdə namizəd yoxdur.' : 'Hələ namizəd əlavə olunmayıb. Seçilən namizədlərin CV-lərini "CV-ləri yüklə" ilə əlavə edin.'}</div>`}</div>`;
+  }
+  function bulkResult(res, okWord) {
+    const sk = res.skipped || [];
+    const reasons = {};
+    sk.forEach(x => { reasons[x.reason] = (reasons[x.reason] || 0) + 1; });
+    toast(`${res.done} namizəd ${okWord}.` + (sk.length ? ` ${sk.length} namizəd dəyişmədi: ${Object.entries(reasons).map(([r, c]) => `${r} (${c})`).join('; ')}` : ''), !res.done && sk.length > 0);
+  }
+  async function runBulk(payload, okWord) {
+    const ids = Array.from(S.sel);
+    let total = { done: 0, skipped: [] };
+    for (let i = 0; i < ids.length; i += 100) {
+      const res = await act('bulkUpdateApplications', Object.assign({}, payload, { ids: ids.slice(i, i + 100) }));
+      total.done += res.done; total.skipped = total.skipped.concat(res.skipped || []);
+    }
+    S.sel = new Set(); render();
+    bulkResult(total, okWord);
+  }
+  const selVacancy = () => S.ix.vac[S.selVac];
+
+  /* ---- CV oxuma (brauzerdə; fayl heç yerə göndərilmir) ---- */
+  const loadedScripts = {};
+  function loadScript(urls) {
+    const key = urls.join('|');
+    if (loadedScripts[key]) return loadedScripts[key];
+    loadedScripts[key] = (async () => {
+      for (const u of urls) {
+        const ok = await new Promise((res) => { const sc = document.createElement('script'); sc.src = u; sc.onload = () => res(true); sc.onerror = () => { sc.remove(); res(false); }; document.head.appendChild(sc); setTimeout(() => res(false), 15000); });
+        if (ok) return true;
+      }
+      return false;
+    })();
+    return loadedScripts[key];
+  }
+  async function pdfText(buf) {
+    const ok = await loadScript(['https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js']);
+    if (!ok || !window.pdfjsLib) throw new Error('PDF oxuyucu yüklənmədi (internet bağlantısını yoxlayın)');
+    if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+    let out = [];
+    for (let p = 1; p <= Math.min(2, doc.numPages); p++) {
+      const page = await doc.getPage(p);
+      const tc = await page.getTextContent();
+      let line = '', lastY = null;
+      tc.items.forEach(it => {
+        const y = it.transform ? Math.round(it.transform[5]) : null;
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 3) { out.push(line); line = ''; }
+        line += (line && !/\s$/.test(line) && it.str && !/^\s/.test(it.str) ? ' ' : '') + it.str;
+        lastY = y;
+        if (it.hasEOL) { out.push(line); line = ''; lastY = null; }
+      });
+      if (line) out.push(line);
+    }
+    return out.join('\n');
+  }
+  async function zipEntry(buf, wanted) {
+    const dv = new DataView(buf);
+    let eocd = -1;
+    for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) return null;
+    const count = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    const dec = new TextDecoder();
+    for (let k = 0; k < count; k++) {
+      const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true), loff = dv.getUint32(p + 42, true);
+      const name = dec.decode(new Uint8Array(buf, p + 46, nlen));
+      if (name === wanted) {
+        const start = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true);
+        const data = new Uint8Array(buf, start, csize);
+        if (method === 0) return dec.decode(data);
+        if (typeof DecompressionStream === 'undefined') throw new Error('Brauzer Word faylını aça bilmir (Chrome/Edge istifadə edin)');
+        const outBuf = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+        return dec.decode(outBuf);
+      }
+      p += 46 + nlen + xlen + clen;
+    }
+    return null;
+  }
+  function xmlToText(xml) {
+    const ta = document.createElement('textarea');
+    return String(xml || '').replace(/<w:tab\/>/g, ' ').replace(/<w:br[^>]*\/>/g, '\n').replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '')
+      .split('\n').map(l => { ta.innerHTML = l; return ta.value; }).join('\n');
+  }
+  async function docxText(buf) {
+    const parts = [];
+    for (const n of ['word/header1.xml', 'word/header2.xml', 'word/document.xml']) { const x = await zipEntry(buf, n); if (x) parts.push(xmlToText(x)); }
+    if (!parts.length) throw new Error('Word faylı oxunmadı');
+    return parts.join('\n');
+  }
+  const NAME_STOP = /(curriculum|vitae|resume|rezyume|\bcv\b|tərcümeyi|haqqında|about|profile|profil|e-?mail|telefon|phone|\btel\b|mobil|ünvan|address|adres|linkedin|doğum|birth|təhsil|education|experience|təcrübə|skills|bacarıq|objective|məqsəd|summary|contact|əlaqə|www|http|şəxsi|personal|information|məlumat|vakansiya|position|mənim|my\b)/i;
+  const NAME_WORD = /^[A-Za-zƏəÖöÜüĞğİıIŞşÇçЁёА-Яа-я'’.\-]+$/;
+  function titleCase(s) { return s.split(' ').map(w => /^(qızı|qizi|oğlu|oglu|QIZI|OĞLU|QİZİ|OGLU)$/i.test(w) ? w.toLocaleLowerCase('az') : w ? (w === w.toLocaleUpperCase('az') || w === w.toLocaleLowerCase('az') ? w.charAt(0).toLocaleUpperCase('az') + w.slice(1).toLocaleLowerCase('az') : w) : w).join(' '); }
+  function guessName(text, fileName) {
+    const lines = [];
+    String(text || '').split('\n').slice(0, 40).forEach(raw => raw.split(/\s*[·|•,–—]\s*|\s{3,}/).forEach(seg => { const l = seg.replace(/\s+/g, ' ').trim(); if (l) lines.push(l); }));
+    for (const l of lines) {
+      if (l.length < 5 || l.length > 45 || NAME_STOP.test(l) || /[\d@:|/]/.test(l)) continue;
+      const w = l.split(' ');
+      if (w.length < 2 || w.length > 4 || !w.every(x => NAME_WORD.test(x) && x.length > 1)) continue;
+      return titleCase(l);
+    }
+    const n = String(fileName || '').replace(/\.[^.]+$/, '').replace(/[_\-.()]+/g, ' ').replace(/\b(cv|resume|rezyume|curriculum|vitae|new|final|copy|son|yeni)\b/gi, ' ').replace(/\d+/g, ' ').replace(/\s+/g, ' ').trim();
+    const w = n.split(' ').filter(x => x.length > 1);
+    if (w.length >= 2 && w.length <= 4 && w.every(x => NAME_WORD.test(x))) return titleCase(w.join(' '));
+    return '';
+  }
+  function findEmail(text) { const m = String(text).match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/); return m ? m[0].toLowerCase() : ''; }
+  function findPhone(text) {
+    const t = String(text);
+    const m = t.match(/(?:\+\s?994|\b994|\(?\b0)[\s\-().]*\(?(\d{2})\)?[\s\-().]*(\d{3})[\s\-().]*(\d{2})[\s\-().]*(\d{2})\b/);
+    if (m) return `+994 ${m[1]} ${m[2]} ${m[3]} ${m[4]}`;
+    const g = t.match(/\+\d[\d\s\-()]{8,16}\d/);
+    return g ? g[0].replace(/\s+/g, ' ').trim() : '';
+  }
+  async function parseCv(file) {
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    let text = '', note = '';
+    try {
+      if (ext === 'pdf') text = await pdfText(await file.arrayBuffer());
+      else if (ext === 'docx') text = await docxText(await file.arrayBuffer());
+      else if (ext === 'txt') text = await file.text();
+      else note = 'Bu fayl növündən mətn oxunmur — adı yoxlayın';
+    } catch (e) { note = e.message; }
+    if (!note && text.replace(/\s/g, '').length < 20) note = 'Faylda mətn tapılmadı (skan edilmiş ola bilər)';
+    return { fileName: file.name, fullName: guessName(text, file.name), phone: findPhone(text), email: findEmail(text), note };
+  }
+
+  function cvUploadModal(vid) {
+    const v = S.ix.vac[vid];
+    const s = S.data.settings;
+    let rows = [];
+    const m = modal({
+      title: 'CV-ləri yüklə — ' + esc(v.title), size: 'xl',
+      foot: `<span class="muted small" id="cvSummary" style="margin-right:auto"></span><button type="button" class="btn" data-close>İmtina</button><button type="submit" class="btn btn-primary" id="cvSubmit" disabled>Əlavə et</button>`,
+      body: `<div class="info-box small" style="margin-bottom:14px">Seçilən namizədlərin CV fayllarını (PDF, Word .docx) bura atın. Ad, telefon və email avtomatik oxunur — yoxlayın, lazım olsa düzəldin. Fayllar heç yerə yüklənmir, yalnız məlumatlar yadda saxlanılır. Hər namizəd bu vakansiyaya "Müraciət" kimi əlavə olunacaq.</div>
+        <label id="cvDrop" style="display:block;border:2px dashed #b4d3d8;border-radius:14px;padding:26px;text-align:center;cursor:pointer;background:#f6fbfc">
+          <input type="file" id="cvFiles" multiple accept=".pdf,.docx,.txt,.doc,.rtf,.jpg,.jpeg,.png" style="display:none">
+          <div style="font-size:30px;color:var(--accent)">⇪</div><b>CV fayllarını bura sürükləyin və ya seçmək üçün basın</b><div class="muted small">Birdən çox fayl seçmək olar (məs. 20–50 CV)</div></label>
+        <div class="form-grid" style="margin-top:14px">
+          ${field('Mənbə (hamısı üçün)', `<select name="source">${opts(s.sources, '', 'Seçin…')}</select>`)}
+          ${isHist(v) ? field('Müraciət tarixi (keçmiş vakansiya)', `<input type="date" name="date" value="${esc(v.openedAt || today())}" max="${today()}">`) : '<div></div>'}
+        </div>
+        <div id="cvProgress" class="small muted" style="margin:12px 0 0"></div>
+        <div id="cvTable" style="margin-top:12px"></div>`,
+      onSubmit: async (d, form) => {
+        syncRows(form);
+        const valid = rows.filter(r => !r.removed && (r.fullName.trim() || r.existingId));
+        if (!valid.length) throw new Error('Əlavə ediləcək namizəd yoxdur. Adı olmayan sətirləri doldurun və ya silin.');
+        const missing = rows.filter(r => !r.removed && !r.fullName.trim() && !r.existingId).length;
+        if (missing && !form._missingOk) { form._missingOk = true; throw new Error(`${missing} sətirdə ad yoxdur — onlar əlavə olunmayacaq. Davam etmək üçün yenidən basın.`); }
+        const btn = $('#cvSubmit', form);
+        let sum = { created: 0, linked: 0, already: 0, added: 0 };
+        for (let i = 0; i < valid.length; i += 40) {
+          $('#cvProgress', form).textContent = `Yadda saxlanılır… ${Math.min(i + 40, valid.length)} / ${valid.length}`;
+          const chunk = valid.slice(i, i + 40).map(r => ({ fullName: r.fullName.trim(), phone: r.phone.trim(), email: r.email.trim(), fileName: r.fileName, existingId: r.existingId || '' }));
+          const last = i + 40 >= valid.length;
+          const res = await call('bulkImportCandidates', { vacancyId: vid, items: chunk, source: d.source, date: d.date, final: last });
+          ['created', 'linked', 'already', 'added'].forEach(k => { sum[k] += res[k] || 0; });
+          if (res.bundle) applyBundle(res.bundle);
+          btn.disabled = true;
+        }
+        render();
+        toast(`${sum.added} namizəd "Müraciət" kimi əlavə olundu: ${sum.created} yeni, ${sum.linked} bazada olan.${sum.already ? ` ${sum.already} artıq bu vakansiyada idi.` : ''}`);
+      }
+    });
+    const form = m.form;
+    const input = $('#cvFiles', form), drop = $('#cvDrop', form);
+    function dupOf(r, idx) {
+      const p = String(r.phone).replace(/\D/g, '').slice(-9), e = String(r.email).trim().toLowerCase();
+      const ex = S.data.candidates.find(c => (p.length >= 7 && String(c.phone).replace(/\D/g, '').slice(-9) === p) || (e && c.email.toLowerCase() === e));
+      const twin = rows.findIndex((o, j) => j < idx && !o.removed && ((p.length >= 7 && String(o.phone).replace(/\D/g, '').slice(-9) === p) || (e && o.email.trim().toLowerCase() === e)));
+      return { ex, twin };
+    }
+    function syncRows(f) {
+      $$('#cvTable tr[data-i]', f).forEach(tr => { const r = rows[+tr.dataset.i]; ['fullName', 'phone', 'email'].forEach(k => { const inp = tr.querySelector(`[data-k=${k}]`); if (inp) r[k] = inp.value; }); });
+    }
+    function drawTable() {
+      const live = rows.filter(r => !r.removed);
+      let ok = 0, warn = 0;
+      const body = rows.map((r, i) => {
+        if (r.removed) return '';
+        const { ex, twin } = dupOf(r, i);
+        r.existingId = ex ? ex.id : '';
+        const inVac = ex && appsOfVac(vid).some(a => a.candidateId === ex.id);
+        let st;
+        if (twin >= 0) { st = `<span class="badge b-warn">Siyahıda təkrar (#${twin + 1})</span>`; warn++; }
+        else if (inVac) { st = `<span class="badge">Artıq bu vakansiyadadır</span>`; }
+        else if (ex) { st = `<span class="badge b-info" title="${esc(ex.fullName)}">Bazada var: ${esc(ex.fullName)}</span>`; ok++; }
+        else if (!r.fullName.trim()) { st = '<span class="badge b-bad">Ad yoxdur</span>'; warn++; }
+        else { st = '<span class="badge b-good">Hazır</span>'; ok++; }
+        return `<tr data-i="${i}"><td class="muted small">${i + 1}</td><td class="small" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.fileName)}">${esc(r.fileName)}${r.note ? `<div style="color:var(--warn);white-space:normal">${esc(r.note)}</div>` : ''}</td>
+          <td><input data-k="fullName" value="${esc(r.fullName)}" placeholder="Ad, soyad" style="min-width:230px"></td><td><input data-k="phone" value="${esc(r.phone)}" placeholder="Telefon" style="min-width:150px"></td><td><input data-k="email" value="${esc(r.email)}" placeholder="Email" style="min-width:210px"></td><td>${st}</td>
+          <td><button type="button" class="x" data-rm="${i}" title="Sil">×</button></td></tr>`;
+      }).join('');
+      $('#cvTable', form).innerHTML = live.length ? `<div class="tbl-wrap" style="border:1px solid var(--line);border-radius:12px;max-height:420px;overflow:auto"><table class="tbl"><thead><tr><th>#</th><th>Fayl</th><th>Ad, soyad</th><th>Telefon</th><th>Email</th><th>Vəziyyət</th><th></th></tr></thead><tbody>${body}</tbody></table></div>` : '';
+      $('#cvSummary', form).textContent = live.length ? `${live.length} CV · ${ok} hazır${warn ? ` · ${warn} yoxlanmalı` : ''}` : '';
+      $('#cvSubmit', form).disabled = !live.length;
+      $('#cvSubmit', form).textContent = `Əlavə et (${live.length})`;
+    }
+    $('#cvTable', form).addEventListener('change', () => { syncRows(form); drawTable(); });
+    $('#cvTable', form).addEventListener('click', (e) => { const b = e.target.closest('[data-rm]'); if (b) { syncRows(form); rows[+b.dataset.rm].removed = true; drawTable(); } });
+    async function handle(files) {
+      files = Array.from(files || []);
+      if (!files.length) return;
+      syncRows(form);
+      let i = 0;
+      for (const f of files) {
+        i++;
+        $('#cvProgress', form).textContent = `Oxunur: ${i} / ${files.length} — ${f.name}`;
+        rows.push(await parseCv(f));
+        if (i % 5 === 0 || i === files.length) drawTable();
+      }
+      $('#cvProgress', form).textContent = `${files.length} fayl oxundu. Məlumatları yoxlayın.`;
+      drawTable();
+    }
+    input.addEventListener('change', () => { handle(input.files); input.value = ''; });
+    ['dragover', 'dragenter'].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.style.background = 'var(--accent-soft)'; }));
+    ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.style.background = '#f6fbfc'; }));
+    drop.addEventListener('drop', (e) => handle(e.dataTransfer.files));
+    m.el._handleFiles = handle; // testlər üçün
   }
 
   /* ======================= NAMİZƏDLƏR ======================= */
@@ -935,7 +1225,7 @@
     if (target === 'İmtina') return { k: 'reject' };
     const flow = flowFor(v), ci = flow.indexOf(a.stage), ni = flow.indexOf(target);
     if (ni < 0) return { k: 'err', msg: `Bu vakansiyada "${target}" mərhələsi yoxdur.` };
-    if (ci < 0 || ni === ci + 1) return { k: 'forward' };
+    if (ci < 0 || ni === ci + 1 || (ni > ci && isHist(v))) return { k: 'forward' };
     if (ni < ci) return { k: 'back' };
     return { k: 'err', msg: `Mərhələlər ardıcıl keçilməlidir. Növbəti mərhələ: "${flow[ci + 1]}".` };
   }
@@ -948,7 +1238,10 @@
     if (mk.k === 'err') { toast(mk.msg, true); return; }
     const name = esc(candName(a.candidateId));
     const done = async (fields, flags) => {
-      const res = await act('updateApplication', Object.assign({ id: aid, stage, fields: fields || {} }, flags || {}), `${candName(a.candidateId)}: ${stage}`);
+      flags = flags || {};
+      if (isHist(v) && fields && fields._date) flags.date = fields._date;
+      if (fields) delete fields._date;
+      const res = await act('updateApplication', Object.assign({ id: aid, stage, fields: fields || {} }, flags), `${candName(a.candidateId)}: ${stage}`);
       setTimeout(async () => {
         if (after) after();
         if (res && res.vacancyFilled) {
@@ -960,17 +1253,20 @@
       }, 0);
     };
     if (mk.k === 'reopen') {
-      if (await confirmBox('Prosesi bərpa et', `<b>${name}</b> üçün proses "${esc(a.stage)}" ilə bitib. Namizədi yenidən "<b>${esc(stage)}</b>" mərhələsinə qaytarmaq istəyirsiniz?`, 'Bəli, bərpa et')) await done({}, { reopen: true }).catch(e => toast(e.message, true));
+      const r = await askMove('Prosesi bərpa et', `<b>${name}</b> üçün proses "${esc(a.stage)}" ilə bitib. Namizədi yenidən "<b>${esc(stage)}</b>" mərhələsinə qaytarmaq istəyirsiniz?`, 'Bəli, bərpa et', v);
+      if (r) await done({ _date: r.date }, { reopen: true }).catch(e => toast(e.message, true));
       return;
     }
     if (mk.k === 'back') {
-      if (await confirmBox('Geri qaytarmaq', `<b>${name}</b> "${esc(a.stage)}" mərhələsindən geri — "<b>${esc(stage)}</b>" mərhələsinə qaytarılsın? Bu, tarixçədə "geri qaytarıldı" kimi qeyd olunacaq.`, 'Bəli, geri qaytar')) await done({}, { back: true }).catch(e => toast(e.message, true));
+      const r = await askMove('Geri qaytarmaq', `<b>${name}</b> "${esc(a.stage)}" mərhələsindən geri — "<b>${esc(stage)}</b>" mərhələsinə qaytarılsın? Bu, tarixçədə "geri qaytarıldı" kimi qeyd olunacaq.`, 'Bəli, geri qaytar', v);
+      if (r) await done({ _date: r.date }, { back: true }).catch(e => toast(e.message, true));
       return;
     }
     if (mk.k === 'reject') return rejectModal(a, done);
     if (stage === 'Təklif') return offerModal(a, done);
     if (stage === 'İşə qəbul') return hireModal(a, done);
-    if (await confirmBox('Növbəti mərhələ', `<b>${name}</b> "${esc(a.stage)}" → "<b>${esc(stage)}</b>" mərhələsinə keçirilsin?`, 'Bəli, keçir')) await done().catch(e => toast(e.message, true));
+    const r = await askMove('Növbəti mərhələ', `<b>${name}</b> "${esc(a.stage)}" → "<b>${esc(stage)}</b>" mərhələsinə keçirilsin?`, 'Bəli, keçir', v);
+    if (r) await done({ _date: r.date }).catch(e => toast(e.message, true));
   }
   function offerModal(a, done, editOnly) {
     const v = S.ix.vac[a.vacancyId] || {}, c = S.ix.cand[a.candidateId] || {};
@@ -988,6 +1284,7 @@
       onSubmit: async (d) => {
         if (d.offerResponse !== 'Gözlənilir' && !d.offerResponseDate) d.offerResponseDate = today();
         if (editOnly) { await act('updateApplication', { id: a.id, fields: d }, 'Təklif məlumatı yeniləndi.'); if (done) setTimeout(done, 0); return; }
+        d._date = d.offerDate;
         return done(d);
       }
     });
@@ -1003,7 +1300,7 @@
         ${field(`Sınaq müddətinin sonu (standart ${pm} ay)`, `<input type="date" name="probationEnd" value="">`)}
         <div class="full muted small">Boş saxlasanız, sınaq müddəti işə başlama tarixindən ${pm} ay sonra avtomatik təyin olunur.</div></div>`,
       submitText: 'İşə qəbul et',
-      onSubmit: async (d) => { d.offerResponse = 'Qəbul etdi'; if (!d.probationEnd && isDate(d.hireDate)) d.probationEnd = addMonths(d.hireDate, pm); return done(d); }
+      onSubmit: async (d) => { d.offerResponse = 'Qəbul etdi'; if (!d.probationEnd && isDate(d.hireDate)) d.probationEnd = addMonths(d.hireDate, pm); d._date = d.offerResponseDate; return done(d); }
     });
   }
   function rejectModal(a, done) {
@@ -1016,7 +1313,8 @@
           <label><input type="radio" name="rejectBy" value="Namizəd" ${a.rejectBy === 'Namizəd' ? 'checked' : ''}> Namizəd (namizəd özü imtina etdi)</label></div></div>
         ${field('Səbəb', `<select name="rejectReason">${opts(s.rejectReasonsUs, a.rejectReason, 'Seçin…')}</select>`, { full: 1, req: 1, attr: 'data-show="rejectBy=Biz"' })}
         ${field('Səbəb', `<select name="rejectReason">${opts(s.rejectReasonsCandidate, a.rejectReason, 'Seçin…')}</select>`, { full: 1, req: 1, attr: 'data-show="rejectBy=Namizəd"' })}
-        ${a.stage === 'Təklif' ? '<div class="full info-box">Namizəd təklif mərhələsində imtina edirsə, bu "təklifdən imtina" kimi qeyd olunur.</div>' : ''}</div>`,
+        ${a.stage === 'Təklif' ? '<div class="full info-box">Namizəd təklif mərhələsində imtina edirsə, bu "təklifdən imtina" kimi qeyd olunur.</div>' : ''}
+        ${isHist(S.ix.vac[a.vacancyId]) ? field('İmtina tarixi', `<input type="date" name="_date" value="${today()}" max="${today()}">`) : ''}</div>`,
       submitText: 'İmtina kimi qeyd et', danger: true,
       onSubmit: async (d) => done(d)
     });
@@ -1359,7 +1657,7 @@
         </tbody></table></div></div>
       <div class="grid grid-3" style="margin-bottom:20px">
         <div class="card card-pad"><h3 style="margin-bottom:12px">İş həcmi</h3><dl class="kv" style="grid-template-columns:1fr auto">
-          <dt>Dövrdə açılan vakansiya</dt><dd class="num">${info.newVacancies}</dd><dt>Dövrdə bağlanan</dt><dd class="num">${info.closedVacancies}</dd>
+          <dt>Dövrdə açılan vakansiya</dt><dd class="num">${info.newVacancies}</dd><dt>Ümumi müraciət (CV)</dt><dd class="num">${info.applicantsTotal == null ? '—' : info.applicantsTotal}</dd><dt>Dövrdə bağlanan</dt><dd class="num">${info.closedVacancies}</dd>
           <dt>Aparılan müsahibə</dt><dd class="num">${info.interviews}</dd><dt>— o cümlədən vakansiyasız</dt><dd class="num">${info.generalInterviews}</dd>
           <dt>Keçirilən / gəlməyən</dt><dd class="num">${info.attended} / ${info.noShows}</dd>
           <dt>Ümumi müsahibə vaxtı</dt><dd class="num">${Math.floor(info.totalMinutes / 60)} saat ${info.totalMinutes % 60} dəq</dd><dt>Orta müsahibə</dt><dd class="num">${info.avgMinutes == null ? '—' : info.avgMinutes + ' dəq'}</dd>
@@ -1490,8 +1788,8 @@
   }
   const EXPORTS = {
     exportVacancies() {
-      exportRows('Vakansiyalar', ['ID', 'Vakansiya', 'Şirkət', 'Bölmə', 'Rəhbər', 'Əsas recruiter', 'Köməkçilər', 'Say', 'Ə/H min', 'Ə/H max', 'Çətinlik', 'Prioritet', 'Açılıb', 'Son tarix', 'Status', 'Bağlanıb', 'Dayandırılmış gün', 'Namizəd sayı', 'İşə qəbul'],
-        filteredVacancies().map(v => [v.id, v.title, v.company, v.department, v.hiringManager, userName(v.recruiterId), assistantsOf(v).map(userName).join(', '), +v.headcount, v.salaryMin, v.salaryMax, v.difficulty, v.priority, v.openedAt, v.deadline, v.status, v.closedAt, +v.pausedDays || 0, appsOfVac(v.id).length, appsOfVac(v.id).filter(a => a.stage === 'İşə qəbul').length]));
+      exportRows('Vakansiyalar', ['ID', 'Vakansiya', 'Şirkət', 'Bölmə', 'Rəhbər', 'Əsas recruiter', 'Köməkçilər', 'Ümumi müraciət', 'Keçmiş', 'Say', 'Ə/H min', 'Ə/H max', 'Çətinlik', 'Prioritet', 'Açılıb', 'Son tarix', 'Status', 'Bağlanıb', 'Dayandırılmış gün', 'Namizəd sayı', 'İşə qəbul'],
+        filteredVacancies().map(v => [v.id, v.title, v.company, v.department, v.hiringManager, userName(v.recruiterId), assistantsOf(v).map(userName).join(', '), applicantsOf(v), isHist(v) ? 'Bəli' : '', +v.headcount, v.salaryMin, v.salaryMax, v.difficulty, v.priority, v.openedAt, v.deadline, v.status, v.closedAt, +v.pausedDays || 0, appsOfVac(v.id).length, appsOfVac(v.id).filter(a => a.stage === 'İşə qəbul').length]));
     },
     exportCandidates() {
       exportRows('Namizədlər', ['ID', 'Ad, soyad', 'Telefon', 'Email', 'CV', 'Mənbə', 'Mənbə qeydi', 'Ə/H gözləntisi', 'Vakansiyalar', 'Əlavə olunub'],
@@ -1524,6 +1822,44 @@
     vacStatus: (el) => changeVacancyStatus(el.dataset.id, el.dataset.status),
     satLink: (el) => satLinkFlow(el.dataset.id),
     addToVacancy: (el) => addToVacancyModal(el.dataset.id),
+    cvUpload: (el) => cvUploadModal(el.dataset.id),
+    vdStage: (el) => { S.f.vd.stage = el.dataset.stage; render(); },
+    selApp: (el) => { const id = el.dataset.id; if (S.sel.has(id)) S.sel.delete(id); else S.sel.add(id); render(); },
+    selAll: (el) => { const v = selVacancy(); const list = appsOfVac(v.id).filter(a => !S.f.vd.stage || a.stage === S.f.vd.stage); list.forEach(a => { if (el.dataset.on === '1') S.sel.add(a.id); else S.sel.delete(a.id); }); render(); },
+    selClear: () => { S.sel = new Set(); render(); },
+    bulkNext: async () => {
+      const v = selVacancy();
+      const r = await askMove('Növbəti mərhələ', `Seçilən <b>${S.sel.size}</b> namizədin hər biri öz növbəti mərhələsinə keçiriləcək (məs. Müraciət → İlkin söhbət). "Təklif" və "İşə qəbul" mərhələləri fərdi məlumat tələb etdiyi üçün toplu keçirilmir.`, 'Bəli, keçir', v);
+      if (r) await runBulk({ mode: 'next', date: r.date }, 'növbəti mərhələyə keçdi');
+    },
+    bulkStage: () => {
+      const v = selVacancy();
+      const flow = flowFor(v).filter(x => x !== 'Təklif' && x !== 'İşə qəbul');
+      modal({
+        title: `Mərhələyə keçir — ${S.sel.size} namizəd`, size: 'sm',
+        body: `<div class="grid" style="gap:12px">${field('Mərhələ', `<select name="stage">${opts(flow)}</select>`, { req: 1 })}${field('Tarix', `<input type="date" name="date" value="${today()}" max="${today()}">`, { req: 1 })}
+          <label class="check"><input type="checkbox" name="back"> Geri qaytarmağa da icazə ver</label><div class="muted small">Keçmiş vakansiyada mərhələ atlamaq olar.</div></div>`,
+        submitText: 'Keçir',
+        onSubmit: async (d) => { setTimeout(() => runBulk({ mode: 'stage', stage: d.stage, date: d.date, back: d.back, reopen: true }, `"${d.stage}" mərhələsinə keçdi`).catch(e => toast(e.message, true)), 0); }
+      });
+    },
+    bulkReject: () => {
+      const v = selVacancy(), s = S.data.settings;
+      modal({
+        title: `İmtina — ${S.sel.size} namizəd`,
+        body: `<div class="form-grid">
+          <div class="full"><div style="font-size:12.5px;font-weight:650;color:var(--ink-2);margin-bottom:10px">İmtinanı kim etdi? <span class="req">*</span></div>
+            <div class="radio-list"><label><input type="radio" name="rejectBy" value="Biz" checked> Şirkət (biz uyğun görmədik)</label><label><input type="radio" name="rejectBy" value="Namizəd"> Namizəd (özü imtina etdi)</label></div></div>
+          ${field('Səbəb', `<select name="rejectReason">${opts(s.rejectReasonsUs, '', 'Seçin…')}</select>`, { full: 1, req: 1, attr: 'data-show="rejectBy=Biz"' })}
+          ${field('Səbəb', `<select name="rejectReason">${opts(s.rejectReasonsCandidate, '', 'Seçin…')}</select>`, { full: 1, req: 1, attr: 'data-show="rejectBy=Namizəd"' })}
+          ${isHist(v) ? field('Tarix', `<input type="date" name="date" value="${today()}" max="${today()}">`) : ''}</div>`,
+        submitText: 'İmtina kimi qeyd et', danger: true,
+        onSubmit: async (d) => {
+          if (!d.rejectReason) throw new Error('İmtina səbəbini seçin.');
+          setTimeout(() => runBulk({ mode: 'reject', rejectBy: d.rejectBy, rejectReason: d.rejectReason, date: d.date }, 'imtina kimi qeyd olundu').catch(e => toast(e.message, true)), 0);
+        }
+      });
+    },
     newCandForVac: (el) => { el.closest('.modal-back').remove(); candidateForm(null, { vacancyId: el.dataset.id }); },
     boardFor: (el) => { S.f.board.vac = el.dataset.id; },
     newCandidate: () => candidateForm(),

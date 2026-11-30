@@ -190,6 +190,7 @@ textarea { resize: vertical; min-height: 72px; }
 .modal-back { position: fixed; inset: 0; background: rgba(9, 29, 41, .5); display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; z-index: 50; overflow-y: auto; }
 .modal { background: #fff; border-radius: 18px; width: 100%; max-width: 640px; box-shadow: 0 24px 70px rgba(0, 0, 0, .28); }
 .modal.lg { max-width: 940px; }
+.modal.xl { max-width: 1240px; }
 .modal.sm { max-width: 460px; }
 .modal-head { padding: 18px 22px; border-bottom: 1px solid var(--line-2); display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .modal-body { padding: 20px 22px; }
