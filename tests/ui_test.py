@@ -66,7 +66,7 @@ def run(page, br):
     f.locator("input[name=salaryMin]").fill("1200"); f.locator("input[name=salaryMax]").fill("1500")
     shot(page, "03_vacancy_form")
     f.locator("button[type=submit]").click()
-    page.wait_for_selector("h1:has-text('Satış meneceri')")
+    page.wait_for_selector(".vac-hero h2:has-text('Satış meneceri')")
     assert page.locator(".badge:has-text('Köməkçi recruiter')").count() == 1
     shot(page, "04_vacancy_detail")
 

@@ -362,3 +362,31 @@ textarea { resize: vertical; min-height: 72px; }
   .notif { width: 300px; }
   .ring-card { grid-template-columns: 1fr; justify-items: center; text-align: center; }
 }
+
+/* ---------- Vakansiya başlığı ---------- */
+.vac-hero { border-radius: 20px; padding: 22px 26px 18px; margin-bottom: 20px; color: #fff; background: linear-gradient(120deg, #0b3a50 0%, #0e6f7d 55%, #1b9aa6 100%); box-shadow: 0 12px 30px rgba(11, 58, 80, .25); position: relative; overflow: hidden; }
+.vac-hero::after { content: ""; position: absolute; right: -40px; bottom: -40px; width: 380px; height: 200px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 200'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='.14' stroke-width='2'%3E%3Cpath d='M0 120 C80 70 160 170 240 120 S360 70 400 110'/%3E%3Cpath d='M0 140 C80 90 160 190 240 140 S360 90 400 130'/%3E%3Cpath d='M0 160 C80 110 160 210 240 160 S360 110 400 150'/%3E%3C/g%3E%3C/svg%3E") no-repeat; pointer-events: none; }
+.vac-hero.hist { background: linear-gradient(120deg, #3b2f6e 0%, #5a4fb0 55%, #7f73e0 100%); box-shadow: 0 12px 30px rgba(59, 47, 110, .25); }
+.vac-hero.st-paused { background: linear-gradient(120deg, #6b4a12 0%, #a8731f 60%, #d39a3a 100%); }
+.vac-hero.st-closed { background: linear-gradient(120deg, #0f4d33 0%, #1b7a52 60%, #2fa36f 100%); }
+.vac-hero.st-cancel { background: linear-gradient(120deg, #3b4752 0%, #5d6b77 60%, #84919c 100%); }
+.vac-hero > * { position: relative; z-index: 1; }
+.vh-top { display: flex; justify-content: space-between; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.vac-hero h2 { font-size: 28px; margin: 8px 0 4px; color: #fff; }
+.vh-sub { color: rgba(255, 255, 255, .82); font-size: 14.5px; }
+.vh-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.vh-chip { background: rgba(255, 255, 255, .18); color: #fff; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 650; }
+.vh-chip.warn { background: #ffd27a; color: #5a3b00; }
+.vh-chip.ghost { background: transparent; border: 1px solid rgba(255, 255, 255, .35); }
+.vh-actions .btn { background: rgba(255, 255, 255, .14); border-color: rgba(255, 255, 255, .28); color: #fff; }
+.vh-actions .btn:hover { background: rgba(255, 255, 255, .24); }
+.vh-actions .btn-danger { color: #ffd6d1; border-color: rgba(255, 214, 209, .5); }
+.vh-actions .btn-cta { background: #fff; color: #0b4f63; border-color: #fff; }
+.vh-actions .btn-cta:hover { background: #e9f7f8; }
+.vh-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.hero-stat { background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .16); border-radius: 14px; padding: 10px 14px; }
+.hero-stat div { font-size: 12px; color: rgba(255, 255, 255, .8); }
+.hero-stat b { font-size: 22px; font-weight: 700; }
+.hero-stat small { font-size: 13px; font-weight: 500; opacity: .75; }
+@media (max-width: 1100px) { .vh-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 820px) { .vh-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vac-hero h2 { font-size: 22px; } }

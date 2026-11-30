@@ -487,7 +487,7 @@
         if (cur.length) segs.push(cur);
         return segs.map(sg => `${s.area !== false ? `<path d="${smoothPath(sg)} L${sg[sg.length - 1].x},${H - B} L${sg[0].x},${H - B} Z" fill="url(#lc${k}${opt.id || ''})"/>` : ''}
           <path d="${smoothPath(sg)}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2.5}" ${s.dash ? 'stroke-dasharray="5 5"' : ''}/>
-          ${sg.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${s.dash ? 3 : 5}" fill="${s.color}" stroke="#fff" stroke-width="2"><title>${esc(s.name || '')}: ${n1(p.v)}</title></circle>`).join('')}`).join('');
+          ${sg.map(p => `<circle cx="${p.x}" cy="${p.y}" r="${s.dash ? 3 : 5}" fill="${s.color}" stroke="#fff" stroke-width="2"><title>${esc(s.name || '')}: ${n1(p.v)}</title></circle>${opt.labels && !s.dash ? `<text x="${p.x}" y="${p.y - 10}" font-size="11.5" font-weight="700" text-anchor="middle" fill="#0f2533">${n1(p.v)}</text>` : ''}`).join('')}`).join('');
       }).join('')}
     </svg>`;
   }
@@ -600,7 +600,7 @@
       </div>
       <div class="dash-row-2" style="margin-bottom:20px">
         <div class="card"><div class="card-head"><h3>${ic('chart')} İşə qəbul dinamikanız</h3><select data-filter="dash.months" style="width:auto;border-radius:999px">${opts([{ value: 6, label: 'Son 6 ay' }, { value: 12, label: 'Son 12 ay' }], nm)}</select></div>
-          <div style="padding:0 18px 14px">${lineChart(ms.map(m => MONTHS_SHORT[+m.slice(5) - 1]), [{ name: 'İşə qəbul', values: hires, color: '#0e7c86' }], { id: 'h' })}</div></div>
+          <div style="padding:0 18px 14px">${lineChart(ms.map(m => MONTHS_SHORT[+m.slice(5) - 1]), [{ name: 'İşə qəbul', values: hires, color: '#0e7c86' }], { id: 'h', labels: true })}</div></div>
         <div class="card"><div class="card-head"><h3>${ic('pie')} Namizədlərin mərhələlər üzrə bölgüsü</h3></div>
           <div style="display:flex;align-items:center;gap:22px;padding:0 22px 20px;flex-wrap:wrap">${donut(parts, total, 'Ümumi')}
             <table style="flex:1;min-width:210px;border-collapse:collapse;font-size:13.5px">${parts.map(p => `<tr><td style="padding:7px 0"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${p.c};margin-right:8px"></span>${esc(p.l)}</td><td class="right num" style="padding:7px 10px;font-weight:650">${p.v}</td><td class="right num muted">${total ? Math.round(p.v / total * 100) : 0}%</td></tr>`).join('')}</table></div></div>
@@ -680,9 +680,17 @@
     }[v.status];
     const counts = stagesFor(v).map(st => ({ st, n: apps.filter(a => a.stage === st).length }));
     const canAdd = member && (v.status === 'Açıq' || isHist(v));
-    return topbar(`${esc(v.title)} ${statusBadge(v.status)}${isHist(v) ? ' <span class="badge b-purple">Keçmiş vakansiya</span>' : ''}`, `<a href="#/vacancies">Vakansiyalar</a> / ${esc(v.id)} · ${esc(v.company)}${v.department ? ' · ' + esc(v.department) : ''}`) + `
-      <div class="page-head"><div></div><div class="actions">${manage ? `<button class="btn" data-act="editVacancy" data-id="${v.id}">Redaktə et</button>` : ''}${statusBtns}
-        ${canAdd ? `<button class="btn" data-act="addToVacancy" data-id="${v.id}">+ Namizəd</button><button class="btn btn-primary" data-act="cvUpload" data-id="${v.id}">⇪ CV-ləri yüklə</button>` : ''}</div></div>
+    const heroStat = (l, n) => `<div class="hero-stat"><div>${esc(l)}</div><b>${n}</b></div>`;
+    return topbar('Vakansiya', `<a href="#/vacancies">Vakansiyalar</a> / ${esc(v.id)}`) + `
+      <div class="vac-hero ${isHist(v) ? 'hist' : ''} st-${{ 'Açıq': 'open', 'Dayandırılıb': 'paused', 'Bağlandı': 'closed', 'Ləğv edildi': 'cancel' }[v.status] || 'open'}">
+        <div class="vh-top"><div>
+          <div class="vh-tags"><span class="vh-chip">${esc(v.status)}</span>${isHist(v) ? '<span class="vh-chip">Keçmiş vakansiya</span>' : ''}${v.priority === 'Təcili' || v.priority === 'Yüksək' ? `<span class="vh-chip warn">${esc(v.priority)}</span>` : ''}<span class="vh-chip ghost">${esc(v.id)}</span></div>
+          <h2>${esc(v.title)}</h2>
+          <div class="vh-sub">${esc(v.company)}${v.department ? ' · ' + esc(v.department) : ''}${v.hiringManager ? ' · Rəhbər: ' + esc(v.hiringManager) : ''}</div></div>
+          <div class="actions vh-actions">${manage ? `<button class="btn" data-act="editVacancy" data-id="${v.id}">Redaktə et</button>` : ''}${statusBtns}
+            ${canAdd ? `<button class="btn" data-act="addToVacancy" data-id="${v.id}">+ Namizəd</button><button class="btn btn-cta" data-act="cvUpload" data-id="${v.id}">⇪ CV-ləri yüklə</button>` : ''}</div></div>
+        <div class="vh-stats">${heroStat('Ümumi müraciət', applicantsOf(v))}${heroStat('Prosesdə', apps.filter(a => !CLOSED.includes(a.stage)).length)}${heroStat('İşə qəbul / plan', `${hired} / ${esc(v.headcount)}`)}${heroStat('Açıq qaldığı gün', `${openDays} <small>/ ${target}</small>`)}${heroStat('Son tarix', fmtD(v.deadline))}</div>
+      </div>
       ${isHist(v) ? '<div class="info-box" style="margin-bottom:16px"><b>Keçmiş vakansiya:</b> məlumatı real tarixlərlə daxil edin — mərhələ dəyişəndə tarix soruşulur və mərhələ atlamaq olar. Bu vakansiyanın müsahibələri "Nəticələrin vaxtında yazılması" göstəricisinə təsir etmir.</div>' : ''}
       ${!manage && member ? '<div class="info-box" style="margin-bottom:16px">Bu vakansiyada köməkçi recruitersiniz: namizəd əlavə edə, müsahibə apara və mərhələləri dəyişə bilərsiniz. Vakansiyanın özünü yalnız əsas recruiter dəyişir.</div>' : ''}
       ${funnelStrip(v, apps)}
@@ -877,21 +885,23 @@
     if (!ok || !window.pdfjsLib) throw new Error('PDF oxuyucu yüklənmədi (internet bağlantısını yoxlayın)');
     if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     const doc = await window.pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
-    let out = [];
+    const out = [], sizes = [];
     for (let p = 1; p <= Math.min(2, doc.numPages); p++) {
       const page = await doc.getPage(p);
       const tc = await page.getTextContent();
-      let line = '', lastY = null;
+      let line = '', lastY = null, size = 0;
+      const push = () => { if (line.trim()) { out.push(line); sizes.push(p === 1 ? size : 0); } line = ''; size = 0; };
       tc.items.forEach(it => {
         const y = it.transform ? Math.round(it.transform[5]) : null;
-        if (lastY !== null && y !== null && Math.abs(y - lastY) > 3) { out.push(line); line = ''; }
+        if (lastY !== null && y !== null && Math.abs(y - lastY) > 3) push();
         line += (line && !/\s$/.test(line) && it.str && !/^\s/.test(it.str) ? ' ' : '') + it.str;
+        if (it.str && it.str.trim()) size = Math.max(size, Math.abs(it.transform ? it.transform[3] : 0) || it.height || 0);
         lastY = y;
-        if (it.hasEOL) { out.push(line); line = ''; lastY = null; }
+        if (it.hasEOL) { push(); lastY = null; }
       });
-      if (line) out.push(line);
+      push();
     }
-    return out.join('\n');
+    return { text: out.join('\n'), sizes };
   }
   async function zipEntry(buf, wanted) {
     const dv = new DataView(buf);
@@ -930,18 +940,45 @@
   const NAME_STOP = /(curriculum|vitae|resume|rezyume|\bcv\b|tərcümeyi|haqqında|about|profile|profil|e-?mail|telefon|phone|\btel\b|mobil|ünvan|address|adres|linkedin|doğum|birth|təhsil|education|experience|təcrübə|skills|bacarıq|objective|məqsəd|summary|contact|əlaqə|www|http|şəxsi|personal|information|məlumat|vakansiya|position|mənim|my\b)/i;
   const NAME_WORD = /^[A-Za-zƏəÖöÜüĞğİıIŞşÇçЁёА-Яа-я'’.\-]+$/;
   function titleCase(s) { return s.split(' ').map(w => /^(qızı|qizi|oğlu|oglu|QIZI|OĞLU|QİZİ|OGLU)$/i.test(w) ? w.toLocaleLowerCase('az') : w ? (w === w.toLocaleUpperCase('az') || w === w.toLocaleLowerCase('az') ? w.charAt(0).toLocaleUpperCase('az') + w.slice(1).toLocaleLowerCase('az') : w) : w).join(' '); }
-  function guessName(text, fileName) {
-    const lines = [];
-    String(text || '').split('\n').slice(0, 40).forEach(raw => raw.split(/\s*[·|•,–—]\s*|\s{3,}/).forEach(seg => { const l = seg.replace(/\s+/g, ' ').trim(); if (l) lines.push(l); }));
-    for (const l of lines) {
-      if (l.length < 5 || l.length > 45 || NAME_STOP.test(l) || /[\d@:|/]/.test(l)) continue;
+  // vəzifə, bacarıq, şirkət sözləri — bu sözlər olan sətir ad sayılmır
+  const JOB_WORDS = /\b(manager|menecer|meneceri|director|direktor|direktoru|engineer|mühəndis|mühəndisi|developer|proqramçı|specialist|mütəxəssis|mütəxəssisi|assistant|assistent|köməkçi|analyst|analitik|accountant|mühasib|mühasibi|operator|operatoru|coordinator|koordinator|officer|consultant|məsləhətçi|marketing|marketinq|sales|satış|satis|business|biznes|tourism|turizm|hotel|otel|hospitality|management|idarəetmə|contract|negotiation|customer|müştəri|service|xidmət|xidməti|human|resources|recruit\w*|administrator|admin|executive|head|lead|senior|junior|intern|təcrübəçi|team|komanda|project|layihə|finance|maliyyə|bank|banking|logistics|logistika|teacher|müəllim|doctor|həkim|nurse|designer|dizayner|graphic|office|ofis|reception|resepsiyon\w*|kassir|cashier|waiter|ofisiant|driver|sürücü|security|mühafizə|chef|aşpaz|cook|technician|texnik|support|dəstək|university|universitet|universiteti|institute|institut|college|kollec|school|məktəb|faculty|fakültə|bachelor|bakalavr|master|magistr|degree|diplom|azerbaijan|azərbaycan|baku|bakı|republic|respublika|llc|mmc|ltd|company|şirkət|group|qrup|holding|limited|inc|corporation|language|languages|dillər|english|ingilis|russian|rus|turkish|türk|microsoft|excel|word|powerpoint|references|istinad|hobbies|interests|maraqlar|certificates|sertifikat\w*|achievements|nailiyyət\w*|responsibilities|vəzifələr|duties|career|karyera|work|iş|job|position|vəzifə|department|şöbə|bölmə)\b/i;
+  const TRANSLIT = { 'ə': 'e', 'ı': 'i', 'İ': 'i', 'ö': 'o', 'ü': 'u', 'ş': 's', 'ç': 'c', 'ğ': 'g', 'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e', 'ж': 'j', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm', 'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'x', 'ц': 's', 'ч': 'c', 'ш': 's', 'щ': 's', 'ы': 'i', 'э': 'e', 'ю': 'yu', 'я': 'ya' };
+  const latin = (w) => String(w).toLocaleLowerCase('az').split('').map(ch => TRANSLIT[ch] !== undefined ? TRANSLIT[ch] : ch).join('').replace(/[^a-z]/g, '').replace(/kh/g, 'x').replace(/sh/g, 's').replace(/ch/g, 'c');
+  function emailMatch(words, email) {
+    const local = latin(String(email || '').split('@')[0].replace(/[._\-\d]+/g, ''));
+    if (local.length < 3) return 0;
+    let hits = 0;
+    words.forEach(w => { const l = latin(w); if (l.length >= 3 && (local.includes(l.slice(0, Math.min(5, l.length))) || l.includes(local.slice(0, 5)))) hits++; });
+    return hits;
+  }
+  function cleanNameLine(l) { return l.replace(/^(mr|mrs|ms|miss|dr|prof|cənab|xanım)\.?\s+/i, '').replace(/\s+/g, ' ').trim(); }
+  // sizes: hər sətir üçün şrift ölçüsü (PDF-dən), yoxdursa boş
+  function guessName(text, fileName, email, sizes) {
+    const segs = [];
+    String(text || '').split('\n').slice(0, 45).forEach((raw, li) => raw.split(/\s*[·|•,–—]\s*|\s{3,}/).forEach(seg => { const l = cleanNameLine(seg); if (l) segs.push({ l, li, size: sizes ? (sizes[li] || 0) : 0 }); }));
+    const maxSize = Math.max(0, ...segs.map(x => x.size));
+    let best = null;
+    segs.forEach((x, order) => {
+      const l = x.l;
+      if (l.length < 5 || l.length > 45 || NAME_STOP.test(l) || /[\d@:/()]/.test(l)) return;
       const w = l.split(' ');
-      if (w.length < 2 || w.length > 4 || !w.every(x => NAME_WORD.test(x) && x.length > 1)) continue;
-      return titleCase(l);
-    }
+      if (w.length < 2 || w.length > 4 || !w.every(y => NAME_WORD.test(y) && y.length > 1)) return;
+      let score = 10 - Math.min(order, 10) * 0.6;                      // yuxarıda olan sətir
+      if (JOB_WORDS.test(l)) score -= 12;                               // vəzifə / sahə sözləri
+      score += emailMatch(w, email) * 8;                                // email ilə üst-üstə düşür
+      if (maxSize && x.size >= maxSize * 0.95) score += 6;              // ən böyük şrift
+      if (/(qızı|oğlu|qizi|oglu|ович|овна|евич|евна)$/i.test(l)) score += 4;
+      if (w.length === 4 && !/(qızı|oğlu|qizi|oglu)$/i.test(l)) score -= 3;
+      if (!best || score > best.score) best = { score, l };
+    });
+    if (best && best.score > 0) return titleCase(best.l);
+    // emaildən: ad.soyad@...
+    const loc = String(email || '').split('@')[0];
+    const parts = loc.split(/[._\-]+/).map(x => x.replace(/\d+/g, '')).filter(x => x.length > 2);
+    if (parts.length === 2 && parts.every(x => /^[a-z]+$/i.test(x))) return titleCase(parts.join(' '));
     const n = String(fileName || '').replace(/\.[^.]+$/, '').replace(/[_\-.()]+/g, ' ').replace(/\b(cv|resume|rezyume|curriculum|vitae|new|final|copy|son|yeni)\b/gi, ' ').replace(/\d+/g, ' ').replace(/\s+/g, ' ').trim();
-    const w = n.split(' ').filter(x => x.length > 1);
-    if (w.length >= 2 && w.length <= 4 && w.every(x => NAME_WORD.test(x))) return titleCase(w.join(' '));
+    const fw = n.split(' ').filter(x => x.length > 1);
+    if (fw.length >= 2 && fw.length <= 4 && fw.every(x => NAME_WORD.test(x)) && !JOB_WORDS.test(n)) return titleCase(fw.join(' '));
     return '';
   }
   function findEmail(text) { const m = String(text).match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/); return m ? m[0].toLowerCase() : ''; }
@@ -954,15 +991,16 @@
   }
   async function parseCv(file) {
     const ext = (file.name.split('.').pop() || '').toLowerCase();
-    let text = '', note = '';
+    let text = '', note = '', sizes = null;
     try {
-      if (ext === 'pdf') text = await pdfText(await file.arrayBuffer());
+      if (ext === 'pdf') { const r = await pdfText(await file.arrayBuffer()); text = r.text; sizes = r.sizes; }
       else if (ext === 'docx') text = await docxText(await file.arrayBuffer());
       else if (ext === 'txt') text = await file.text();
       else note = 'Bu fayl növündən mətn oxunmur — adı yoxlayın';
     } catch (e) { note = e.message; }
     if (!note && text.replace(/\s/g, '').length < 20) note = 'Faylda mətn tapılmadı (skan edilmiş ola bilər)';
-    return { fileName: file.name, fullName: guessName(text, file.name), phone: findPhone(text), email: findEmail(text), note };
+    const email = findEmail(text);
+    return { fileName: file.name, fullName: guessName(text, file.name, email, sizes), phone: findPhone(text), email, note };
   }
 
   function cvUploadModal(vid) {
@@ -1074,13 +1112,14 @@
       <div class="card"><div class="filters">
         <input type="search" placeholder="Axtar: ad, telefon, email…" value="${esc(f.q)}" data-filter="cand.q" style="min-width:260px">
         <select data-filter="cand.source">${opts(s.sources, f.source, 'Bütün mənbələr')}</select></div>
-      ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Ad, soyad</th><th>Əlaqə</th><th>Mənbə</th><th class="right">Ə/H gözləntisi</th><th>Vakansiyalar</th><th>Əlavə olunub</th></tr></thead><tbody>
+      ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Ad, soyad</th><th>Əlaqə</th><th>Mənbə</th><th class="right">Ə/H gözləntisi</th><th>Vakansiya</th><th>Mərhələ (status)</th><th>Əlavə olunub</th></tr></thead><tbody>
       ${list.slice(0, 500).map(c => {
         const apps = appsOfCand(c.id);
         const gen = S.data.interviews.filter(m => m.candidateId === c.id && !m.vacancyId).length;
         return `<tr class="click" data-act="openCandidate" data-id="${c.id}"><td class="muted">${esc(c.id)}</td><td><b>${esc(c.fullName)}</b>${c.cvUrl ? ' <span class="badge">CV</span>' : ''}</td>
           <td class="small">${esc(c.phone || '')}<div class="muted">${esc(c.email || '')}</div></td><td class="small">${esc(c.source || '—')}</td><td class="right num">${money(c.salaryExpectation)}</td>
-          <td>${apps.map(a => `<div class="small">${esc(vacTitle(a.vacancyId))} ${stageBadge(a.stage)}</div>`).join('')}${gen ? `<div class="small"><span class="badge b-purple">Vakansiyasız müsahibə: ${gen}</span></div>` : ''}${!apps.length && !gen ? '<span class="muted small">Ümumi baza</span>' : ''}</td><td class="small nowrap">${fmtD(c.createdAt)}</td></tr>`;
+          <td>${apps.map(a => `<div class="small" style="height:26px;display:flex;align-items:center">${esc(vacTitle(a.vacancyId))}</div>`).join('')}${gen ? `<div class="small" style="height:26px;display:flex;align-items:center">Vakansiyasız müsahibə</div>` : ''}${!apps.length && !gen ? `<span class="muted small">${isAdmin() ? 'Ümumi baza' : 'Ümumi baza / digər vakansiya'}</span>` : ''}</td>
+          <td>${apps.map(a => `<div style="height:26px;display:flex;align-items:center">${stageBadge(a.stage)}</div>`).join('')}${gen ? `<div style="height:26px;display:flex;align-items:center"><span class="badge b-purple">${gen} müsahibə</span></div>` : ''}${!apps.length && !gen ? '<span class="muted small">—</span>' : ''}</td><td class="small nowrap">${fmtD(c.createdAt)}</td></tr>`;
       }).join('')}</tbody></table></div>` : '<div class="empty">Namizəd tapılmadı.</div>'}</div>`;
   }
   function findDuplicates(d, selfId) {
@@ -1152,9 +1191,7 @@
         <div><h3 style="margin-bottom:8px">Vakansiyalar</h3>
           ${apps.length ? `<ul class="list-plain" style="border:1px solid var(--line);border-radius:12px">${apps.map(a => `<li class="click" data-act="openApp" data-id="${a.id}" style="cursor:pointer;border-top:none"><div><b>${esc(vacTitle(a.vacancyId))}</b><div class="muted small">${esc((S.ix.vac[a.vacancyId] || {}).company || '')}</div></div>${stageBadge(a.stage)}</li>`).join('')}</ul>` : '<p class="muted small">Heç bir vakansiyaya əlavə olunmayıb (ümumi baza).</p>'}
           ${myOpen.length ? `<div style="margin-top:12px;display:flex;gap:6px"><select id="addVacSel">${opts(myOpen.map(v => ({ value: v.id, label: v.title + ' — ' + v.company })))}</select><button type="button" class="btn" data-act="addCandToVac" data-id="${c.id}">Vakansiyaya əlavə et</button></div>` : ''}
-          <h3 style="margin:18px 0 8px">Vakansiyasız müsahibələr</h3>
-          ${gen.length ? `<ul class="list-plain" style="border:1px solid var(--line);border-radius:12px">${gen.map(x => `<li style="cursor:pointer;border-top:none" data-act="openInterview" data-id="${x.id}"><div><b>${fmtD(x.date)} ${esc(x.startTime)}</b><div class="muted small">${esc(userName(x.recruiterId))}</div></div>${attBadge(x)}</li>`).join('')}</ul>` : '<p class="muted small">Yoxdur.</p>'}
-          <button type="button" class="btn btn-sm" style="margin-top:10px" data-act="genInterview" data-id="${c.id}">+ Vakansiyasız müsahibə təyin et</button>
+          ${gen.length ? `<h3 style="margin:18px 0 8px">Vakansiyasız müsahibələr</h3><ul class="list-plain" style="border:1px solid var(--line);border-radius:12px">${gen.map(x => `<li style="cursor:pointer;border-top:none" data-act="openInterview" data-id="${x.id}"><div><b>${fmtD(x.date)} ${esc(x.startTime)}</b><div class="muted small">${esc(userName(x.recruiterId))}</div></div>${attBadge(x)}</li>`).join('')}</ul>` : ''}
         </div></div>
         <div style="margin-top:16px"><button type="button" class="btn btn-sm" data-act="editCandidate" data-id="${c.id}">Məlumatları redaktə et</button></div>`
     });
@@ -1609,6 +1646,28 @@
     const t = P.targets;
     return { P1: `≥ ${t.P1}%`, P2: Object.entries(s.targetDays || {}).map(([a, b]) => `${a}: ${b} gün`).join(', '), P3: `≥ ${t.P3}%`, P4: `≥ ${t.P4}%`, P5: `≥ ${t.P5}`, P6: `≤ ${t.P6}%`, P7: `≥ ${t.P7}%`, P8: `≥ ${t.P8}%` }[k];
   }
+  function barChart(labels, series, id) {
+    const W = 1300, H = 250, L = 34, R = 10, T = 18, B = 34;
+    const max = Math.max(1, ...series.flatMap(s => s.values));
+    const step = Math.max(1, Math.ceil(max / 4)), top = step * Math.ceil(max / step);
+    const gw = (W - L - R) / labels.length, bw = Math.min(16, (gw - 10) / series.length);
+    const Y = (v) => T + (1 - v / top) * (H - T - B);
+    const grid = []; for (let v = 0; v <= top; v += step) grid.push(v);
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img">
+      ${grid.map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e7edf2"/><text x="${L - 8}" y="${Y(v) + 4}" font-size="11" fill="#7d8f9d" text-anchor="end">${v}</text>`).join('')}
+      ${labels.map((l, i) => { const x0 = L + i * gw + (gw - bw * series.length) / 2; return series.map((s, k) => { const v = s.values[i] || 0, x = x0 + k * bw, y = Y(v); return `<rect x="${x}" y="${y}" width="${bw - 3}" height="${Math.max(0, H - B - y)}" rx="3" fill="${s.color}"><title>${esc(s.name)} · ${esc(l)}: ${v}</title></rect>${v ? `<text x="${x + (bw - 3) / 2}" y="${y - 4}" font-size="10" text-anchor="middle" fill="#44596a">${v}</text>` : ''}`; }).join('') + `<text x="${L + i * gw + gw / 2}" y="${H - 12}" font-size="11.5" fill="#44596a" text-anchor="middle">${esc(l)}</text>`; }).join('')}
+    </svg><div style="display:flex;gap:16px;justify-content:center;font-size:12.5px;color:var(--ink-2)">${series.map(s => `<span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${s.color};margin-right:6px"></i>${esc(s.name)}</span>`).join('')}</div>`;
+  }
+  function monthlyCard(sel, team) {
+    const tr = sel.trend || [];
+    const lab = tr.map(x => MONTHS_SHORT[+x.month.slice(5) - 1] + (x.month.slice(5) === '01' ? ' ' + x.month.slice(2, 4) : ''));
+    return `<div class="card" style="margin-bottom:20px"><div class="card-head bordered"><h3>${ic('chart')} Aylar üzrə işə qəbul dinamikası</h3><span class="muted small">Son 12 ay · ${esc(sel.name)}</span></div>
+      <div style="padding:14px 18px 6px">${barChart(lab, [{ name: 'Müsahibə', values: tr.map(x => x.interviews || 0), color: '#9fd3da' }, { name: 'İşə qəbul', values: tr.map(x => x.hires || 0), color: '#0e7c86' }], 'm')}</div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Ay</th>${tr.map(x => `<th class="right">${esc(MONTHS_SHORT[+x.month.slice(5) - 1])}</th>`).join('')}<th class="right">Cəmi</th></tr></thead><tbody>
+        ${[['Müraciət', 'applicants'], ['Müsahibə', 'interviews'], ['İşə qəbul', 'hires'], ['Bağlanan vakansiya', 'closed']].map(([l, k]) => `<tr><td><b>${l}</b></td>${tr.map(x => `<td class="right num">${x[k] || 0}</td>`).join('')}<td class="right num"><b>${tr.reduce((a, x) => a + (+x[k] || 0), 0)}</b></td></tr>`).join('')}
+        ${team && team !== sel ? `<tr class="team"><td>Komanda — işə qəbul</td>${team.trend.map(x => `<td class="right num">${x.hires || 0}</td>`).join('')}<td class="right num">${team.trend.reduce((a, x) => a + (+x.hires || 0), 0)}</td></tr>` : ''}
+      </tbody></table></div></div>`;
+  }
   function scoreBar(sc) { return sc == null ? '<span class="score s-na">—</span>' : `<div style="display:flex;align-items:center;gap:8px;min-width:150px"><span class="score ${scoreCls(sc)}">${Math.round(sc)}</span><div class="bar" style="flex:1"><i style="width:${sc}%"></i></div></div>`; }
   function viewPerformance() {
     const f = S.f.perf, s = S.data.settings;
@@ -1647,9 +1706,10 @@
             ${team ? `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px"><span class="muted">Komanda üzrə:</span><span class="score ${scoreCls(team.total)}">${team.total == null ? '—' : Math.round(team.total)}</span></div>` : ''}
             <div class="small muted">${sel.total == null ? `Bal hesablanması üçün dövrdə ən azı ${esc(s.minInterviews)} müsahibə və ya 1 bağlanmış vakansiya olmalıdır.` : 'Bal aşağıdakı göstəricilərin hədəflə müqayisəsindən hesablanır.'}</div>
             <div class="small" style="margin-top:10px">Aktiv vakansiyalar: <b>${info.activeMain}</b> əsas, <b>${info.activeAssist}</b> köməkçi</div></div></div>
-        <div class="card"><div class="card-head"><h3>${ic('chart')} Son 6 ay</h3><span class="muted small">— ümumi bal${team ? ' · ··· komanda' : ''}</span></div>
+        <div class="card"><div class="card-head"><h3>${ic('chart')} Ümumi bal — son 12 ay</h3><span class="muted small">— ${you ? 'siz' : 'recruiter'}${team ? ' · ··· komanda' : ''}</span></div>
           <div style="padding:0 18px 12px">${lineChart(sel.trend.map(x => MONTHS_SHORT[+x.month.slice(5) - 1]), [{ name: sel.name, values: sel.trend.map(x => x.total), color: '#0e7c86' }].concat(team && sel !== team ? [{ name: 'Komanda', values: team.trend.map(x => x.total), color: '#8577ee', dash: true, area: false, width: 2 }] : []), { percent: true, id: 'p' })}</div></div>
       </div>
+      ${monthlyCard(sel, team)}
       <div class="card" style="margin-bottom:20px"><div class="card-head bordered"><h3>${ic('target', 'style="width:22px;height:22px"')} Göstəricilər</h3><span class="muted small">Bal: hədəfə çatdıqda 100</span></div>
         <div class="tbl-wrap"><table class="metric-list"><thead><tr><th>Göstərici</th><th class="right">${you ? 'Sizin nəticə' : 'Nəticə'}</th>${team ? '<th class="right">Komanda</th>' : ''}<th>Hədəf</th><th>Bal</th><th class="right">Çəki</th></tr></thead><tbody>
         ${keys.map(k => { const mt = sel.metrics[k], tm = team && team.metrics[k]; return `<tr><td><div class="mname">${esc(METRICS[k].name)}</div><div class="mdesc">${esc(METRICS[k].desc)}${mt.n ? ` · ${mt.n} hal` : ''}</div></td>
@@ -1829,8 +1889,38 @@
     selClear: () => { S.sel = new Set(); render(); },
     bulkNext: async () => {
       const v = selVacancy();
-      const r = await askMove('Növbəti mərhələ', `Seçilən <b>${S.sel.size}</b> namizədin hər biri öz növbəti mərhələsinə keçiriləcək (məs. Müraciət → İlkin söhbət). "Təklif" və "İşə qəbul" mərhələləri fərdi məlumat tələb etdiyi üçün toplu keçirilmir.`, 'Bəli, keçir', v);
-      if (r) await runBulk({ mode: 'next', date: r.date }, 'növbəti mərhələyə keçdi');
+      const flow = flowFor(v);
+      const sel = Array.from(S.sel).map(id => S.ix.app[id]).filter(Boolean);
+      const nextOf = (a) => { const i = flow.indexOf(a.stage); return CLOSED.includes(a.stage) || i < 0 || i >= flow.length - 1 ? null : flow[i + 1]; };
+      const needOffer = sel.filter(a => nextOf(a) === 'Təklif'), needHire = sel.filter(a => nextOf(a) === 'İşə qəbul');
+      if (!needOffer.length && !needHire.length) {
+        const r = await askMove('Növbəti mərhələ', `Seçilən <b>${S.sel.size}</b> namizədin hər biri öz növbəti mərhələsinə keçiriləcək (məs. Müraciət → İlkin söhbət).`, 'Bəli, keçir', v);
+        if (r) await runBulk({ mode: 'next', date: r.date }, 'növbəti mərhələyə keçdi');
+        return;
+      }
+      const t = today(), defSal = v.salaryMax || v.salaryMin || '';
+      const row = (a, kind) => { const c = S.ix.cand[a.candidateId] || {}; return kind === 'offer'
+        ? `<tr data-id="${a.id}" data-kind="offer"><td><b>${esc(c.fullName)}</b><div class="muted small">Final → Təklif</div></td><td><input type="date" data-k="offerDate" value="${t}" max="${t}"></td><td><input type="number" min="0" step="10" data-k="offerSalary" value="${esc(c.salaryExpectation || defSal)}" placeholder="AZN"></td></tr>`
+        : `<tr data-id="${a.id}" data-kind="hire"><td><b>${esc(c.fullName)}</b><div class="muted small">Təklif → İşə qəbul</div></td><td><input type="date" data-k="offerResponseDate" value="${esc(a.offerResponseDate || t)}" max="${t}" title="Təklifi qəbul etdiyi tarix"></td><td><input type="date" data-k="hireDate" value="${t}" title="İşə başlama tarixi"></td></tr>`; };
+      const others = sel.length - needOffer.length - needHire.length;
+      modal({
+        title: `Növbəti mərhələ — ${sel.length} namizəd`, size: 'lg',
+        body: `<p style="margin-top:0">${others ? `<b>${others}</b> namizəd sadəcə növbəti mərhələyə keçəcək. ` : ''}Aşağıdakılar üçün "Təklif" və "İşə qəbul" məlumatlarını doldurun — hər namizəd ayrıca sətirdədir.</p>
+          ${needOffer.length ? `<h3 style="margin:10px 0 8px">Təklif (${needOffer.length})</h3><table class="tbl" style="border:1px solid var(--line);border-radius:12px"><thead><tr><th>Namizəd</th><th>Təklif tarixi</th><th>Təklif olunan ə/h (AZN)</th></tr></thead><tbody>${needOffer.map(a => row(a, 'offer')).join('')}</tbody></table>` : ''}
+          ${needHire.length ? `<h3 style="margin:16px 0 8px">İşə qəbul (${needHire.length})</h3><table class="tbl" style="border:1px solid var(--line);border-radius:12px"><thead><tr><th>Namizəd</th><th>Təklifi qəbul tarixi</th><th>İşə başlama tarixi</th></tr></thead><tbody>${needHire.map(a => row(a, 'hire')).join('')}</tbody></table>` : ''}
+          ${isHist(v) ? `<div style="margin-top:14px;max-width:260px">${field('Digər namizədlər üçün keçid tarixi', `<input type="date" name="date" value="${t}" max="${t}">`)}</div>` : ''}`,
+        submitText: 'Keçir',
+        onSubmit: async (d, form) => {
+          const fieldsById = {};
+          $$('tr[data-id]', form).forEach(tr => {
+            const f = {}; $$('[data-k]', tr).forEach(i => { f[i.dataset.k] = i.value; });
+            if (tr.dataset.kind === 'offer') { if (!isDate(f.offerDate) || !(+f.offerSalary > 0)) throw new Error('Hər namizəd üçün təklif tarixini və maaşı daxil edin.'); f._date = f.offerDate; }
+            else { if (!isDate(f.hireDate) || !isDate(f.offerResponseDate)) throw new Error('Hər namizəd üçün tarixləri daxil edin.'); f.offerResponse = 'Qəbul etdi'; f._date = f.offerResponseDate; }
+            fieldsById[tr.dataset.id] = f;
+          });
+          setTimeout(() => runBulk({ mode: 'next', date: d.date, fieldsById }, 'növbəti mərhələyə keçdi').catch(e => toast(e.message, true)), 0);
+        }
+      });
     },
     bulkStage: () => {
       const v = selVacancy();

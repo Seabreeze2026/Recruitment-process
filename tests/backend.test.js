@@ -315,6 +315,19 @@ ok('keçmiş vakansiyada mərhələ atlamaq olar, adi vakansiyada yox', () => {
   assert.strictEqual(nx.done, 0); assert.match(nx.skipped[0].reason, /Təklif/);
   fails(call('bulkUpdateApplications', { ids, mode: 'stage', stage: 'Təklif' }, recToken), /toplu keçid mümkün deyil/);
 });
+ok('toplu "növbəti mərhələ": Final → Təklif hər namizəd üçün maaş və tarixlə', () => {
+  const ids = bulkApps.slice(17, 19).map(a => a.id);
+  must(call('bulkUpdateApplications', { ids, mode: 'stage', stage: 'Final', date: daysAgo(15) }, recToken));
+  const fieldsById = {}; ids.forEach((id, i) => { fieldsById[id] = { offerDate: daysAgo(13), offerSalary: 800 + i * 50, _date: daysAgo(13) }; });
+  const r = must(call('bulkUpdateApplications', { ids, mode: 'next', fieldsById }, recToken));
+  assert.strictEqual(r.done, 2);
+  const a = r.bundle.applications.find(x => x.id === ids[1]);
+  assert.strictEqual(a.stage, 'Təklif'); assert.strictEqual(a.offerSalary, '850');
+  const hire = {}; hire[ids[0]] = { offerResponseDate: daysAgo(12), hireDate: daysAgo(10), _date: daysAgo(12) };
+  const r2 = must(call('bulkUpdateApplications', { ids: [ids[0]], mode: 'next', fieldsById: hire }, recToken));
+  assert.strictEqual(r2.done, 1);
+  assert.strictEqual(r2.bundle.applications.find(x => x.id === ids[0]).hireDate, daysAgo(10));
+});
 ok('keçmiş vakansiyada təklif/işə qəbul köhnə tarixlə, bağlanma tarixi seçilir', () => {
   const id = bulkApps[15].id;
   must(call('updateApplication', { id, stage: 'Təklif', fields: { offerDate: daysAgo(12), offerSalary: 900 }, date: daysAgo(12) }, recToken));

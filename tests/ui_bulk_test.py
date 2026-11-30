@@ -39,8 +39,8 @@ with sync_playwright() as pw:
         f.locator("input[name=openedAt]").fill("2026-09-01")
         f.locator("input[name=deadline]").fill("2026-09-30")
         f.locator("button[type=submit]").click()
-        p.wait_for_selector("h1:has-text('Kassir (sentyabr)')")
-        assert p.locator(".badge:has-text('Keçmiş vakansiya')").count() == 1
+        p.wait_for_selector(".vac-hero h2:has-text('Kassir (sentyabr)')")
+        assert p.locator(".vh-chip:has-text('Keçmiş vakansiya')").count() == 1
 
         # 2) CV-ləri yüklə
         p.click("button[data-act=cvUpload]")
@@ -92,6 +92,29 @@ with sync_playwright() as pw:
         assert p.locator("button[data-act=vdStage]:has-text('Müsahibə: 2')").count() == 1
         p.screenshot(path=f"{OUT}/24_after_bulk.png", full_page=True)
 
+        # 3b) Final → Təklif: hər namizəd üçün maaş sətri
+        p.click("button[data-act=vdStage][data-stage='Müsahibə']")
+        p.click("th[data-act=selAll]")
+        p.click("button[data-act=bulkStage]")
+        top(p).locator("select[name=stage]").select_option("Final")
+        top(p).locator("input[name=date]").fill("2026-09-15")
+        top(p).locator("button[type=submit]").click()
+        p.wait_for_selector(".toast:has-text('Final')")
+        p.click("button[data-act=vdStage][data-stage='Final']")
+        p.click("th[data-act=selAll]")
+        p.click("button[data-act=bulkNext]")
+        p.wait_for_selector(".modal tr[data-kind=offer]")
+        assert p.locator(".modal tr[data-kind=offer]").count() == 2
+        rows = p.locator(".modal tr[data-kind=offer]")
+        for i in range(2):
+            rows.nth(i).locator("[data-k=offerDate]").fill("2026-09-18")
+            rows.nth(i).locator("[data-k=offerSalary]").fill(str(900 + i * 100))
+        p.screenshot(path=f"{OUT}/25_bulk_offer.png")
+        top(p).locator("button[type=submit]").click()
+        p.wait_for_selector(".toast:has-text('növbəti mərhələyə keçdi')")
+        p.click("button[data-act=vdStage][data-stage='']")
+        assert p.locator("button[data-act=vdStage]:has-text('Təklif: 2')").count() == 1
+
         # 4) Bağlama — keçmiş tarix soruşulur
         p.click("button[data-act=vacStatus][data-status='Bağlandı']")
         p.wait_for_selector(".modal.sm input[name=date]")
@@ -103,7 +126,7 @@ with sync_playwright() as pw:
 
         # 5) Adi vakansiyada toplu "növbəti mərhələ" ardıcıl işləyir
         p.goto(BASE + "#/vacancies"); p.wait_for_selector(".tbl")
-        p.click("tr:has-text('Backend developer')"); p.wait_for_selector("h1:has-text('Backend developer')")
+        p.click("tr:has-text('Backend developer')"); p.wait_for_selector(".vac-hero h2:has-text('Backend developer')")
         p.click("th[data-act=selAll]"); p.click("button[data-act=bulkNext]"); confirm(p)
         p.wait_for_selector(".toast:has-text('növbəti mərhələyə keçdi')")
         print("Toast:", p.locator(".toast").last.inner_text())

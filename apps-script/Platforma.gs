@@ -913,8 +913,11 @@ function bulkUpdateApplications_(ctx, d) {
       var ci = flow.indexOf(a.stage);
       if (CLOSED_STAGES.indexOf(a.stage) >= 0 || ci < 0 || ci >= flow.length - 1) { skipped.push({ id: id, reason: 'proses bitib' }); return; }
       var nx = flow[ci + 1];
-      if (nx === 'Təklif' || nx === 'İşə qəbul') { skipped.push({ id: id, reason: '"' + nx + '" mərhələsi fərdi məlumat tələb edir' }); return; }
+      var per = d.fieldsById && d.fieldsById[id];
+      if ((nx === 'Təklif' || nx === 'İşə qəbul') && !per) { skipped.push({ id: id, reason: '"' + nx + '" üçün tarix və maaş daxil edilməyib' }); return; }
       req.stage = nx;
+      if (per) req.fields = per;
+      if (per && per._date) req.date = per._date;
     } else if (d.mode === 'stage') {
       if (['Təklif', 'İşə qəbul', 'İmtina'].indexOf(d.stage) >= 0) throw new Error('Bu mərhələyə toplu keçid mümkün deyil.');
       if (a.stage === d.stage) { skipped.push({ id: id, reason: 'artıq bu mərhələdədir' }); return; }
@@ -1357,14 +1360,14 @@ function computePerformance_(data, s, opt) {
 
   var months = [];
   var base = to.slice(0, 7) + '-01';
-  for (var i = 5; i >= 0; i--) {
+  for (var i = 11; i >= 0; i--) {
     var start = addMonths_(base, -i);
     months.push({ label: start.slice(0, 7), from: start, to: addDays_(addMonths_(start, 1), -1) });
   }
   function build(rid, name) {
     var r = forRecruiter(rid, from, to);
     r.recruiterId = rid; r.name = name;
-    r.trend = months.map(function (mo) { var x = forRecruiter(rid, mo.from, mo.to); return { month: mo.label, total: x.total, hires: x.info.hires }; });
+    r.trend = months.map(function (mo) { var x = forRecruiter(rid, mo.from, mo.to); return { month: mo.label, total: x.total, hires: x.info.hires, interviews: x.info.interviews, applicants: x.info.applicantsTotal, closed: x.info.closedVacancies }; });
     return r;
   }
   var rows = opt.recruiterIds.map(function (rid) {
