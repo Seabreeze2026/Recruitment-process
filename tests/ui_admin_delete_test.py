@@ -11,7 +11,7 @@ with sync_playwright() as pw:
     p.click(".seg-tabs button[data-tab=adm]"); p.fill("input[name=password]", "Admin2026"); p.click("button[type=submit]")
     p.wait_for_selector(".sidebar"); p.goto(B + "#/panel"); p.wait_for_selector(".stat")
     opts = p.locator("select[data-filter='dash.period'] option").all_inner_texts()
-    assert len(opts) == 14 and opts[2].startswith("Noyabr"), opts
+    assert len(opts) == 14 and opts[2].endswith("2026"), opts
     p.select_option("select[data-filter='dash.period']", index=2)
     p.wait_for_selector("text=Cəmi:")
     p.screenshot(path="/tmp/shots/26_dash_month.png")

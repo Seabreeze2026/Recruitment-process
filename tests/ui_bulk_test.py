@@ -36,8 +36,8 @@ with sync_playwright() as pw:
         f.locator("select[name=company]").select_option("BREEZE HOTEL MMC")
         f.locator("input[name=applicantsTotal]").fill("170")
         f.locator("input[name=historical]").check()
-        f.locator("input[name=openedAt]").fill("2026-09-01")
-        f.locator("input[name=deadline]").fill("2026-09-30")
+        f.locator("input[data-for=openedAt]").fill("01.09.2026")
+        f.locator("input[data-for=deadline]").fill("30.09.2026")
         f.locator("button[type=submit]").click()
         p.wait_for_selector(".vac-hero h2:has-text('Kassir (sentyabr)')")
         assert p.locator(".vh-chip:has-text('Keçmiş vakansiya')").count() == 1
@@ -55,7 +55,7 @@ with sync_playwright() as pw:
         assert p.locator("#cvTable .badge:has-text('Bazada var')").count() == 1
         assert p.locator("#cvTable .badge:has-text('Ad yoxdur')").count() == 1
         top(p).locator("select[name=source]").select_option("Jobsearch")
-        top(p).locator("input[name=date]").fill("2026-09-05")
+        top(p).locator("input[data-for=date]").fill("05.09.2026")
         p.screenshot(path=f"{OUT}/20_cv_upload.png", full_page=True)
         top(p).locator("#cvSubmit").click()
         p.wait_for_selector(".modal .err-box:has-text('ad yoxdur')")       # ad yoxdur xəbərdarlığı
@@ -76,7 +76,7 @@ with sync_playwright() as pw:
         p.click("button[data-act=bulkReject]")
         f = top(p)
         f.locator("select[name=rejectReason]:not([disabled])").select_option("Təcrübə kifayət deyil")
-        f.locator("input[name=date]").fill("2026-09-08")
+        f.locator("input[data-for=date]").fill("08.09.2026")
         p.screenshot(path=f"{OUT}/23_bulk_reject.png")
         f.locator("button[type=submit]").click()
         p.wait_for_selector(".toast:has-text('imtina kimi qeyd olundu')")
@@ -84,7 +84,7 @@ with sync_playwright() as pw:
         p.click("th[data-act=selAll]")
         p.click("button[data-act=bulkStage]")
         top(p).locator("select[name=stage]").select_option("Müsahibə")
-        top(p).locator("input[name=date]").fill("2026-09-10")
+        top(p).locator("input[data-for=date]").fill("10.09.2026")
         top(p).locator("button[type=submit]").click()
         p.wait_for_selector(".toast:has-text('mərhələsinə keçdi')")
         p.click("button[data-act=vdStage][data-stage='']")
@@ -97,7 +97,7 @@ with sync_playwright() as pw:
         p.click("th[data-act=selAll]")
         p.click("button[data-act=bulkStage]")
         top(p).locator("select[name=stage]").select_option("Final")
-        top(p).locator("input[name=date]").fill("2026-09-15")
+        top(p).locator("input[data-for=date]").fill("15.09.2026")
         top(p).locator("button[type=submit]").click()
         p.wait_for_selector(".toast:has-text('Final')")
         p.click("button[data-act=vdStage][data-stage='Final']")
@@ -107,7 +107,7 @@ with sync_playwright() as pw:
         assert p.locator(".modal tr[data-kind=offer]").count() == 2
         rows = p.locator(".modal tr[data-kind=offer]")
         for i in range(2):
-            rows.nth(i).locator("[data-k=offerDate]").fill("2026-09-18")
+            rows.nth(i).locator("[data-kfor=offerDate]").fill("18.09.2026")
             rows.nth(i).locator("[data-k=offerSalary]").fill(str(900 + i * 100))
         p.screenshot(path=f"{OUT}/25_bulk_offer.png")
         top(p).locator("button[type=submit]").click()
@@ -117,8 +117,8 @@ with sync_playwright() as pw:
 
         # 4) Bağlama — keçmiş tarix soruşulur
         p.click("button[data-act=vacStatus][data-status='Bağlandı']")
-        p.wait_for_selector(".modal.sm input[name=date]")
-        top(p).locator("input[name=date]").fill("2026-09-28")
+        p.wait_for_selector(".modal.sm input[data-for=date]")
+        top(p).locator("input[data-for=date]").fill("28.09.2026")
         top(p).locator("button[type=submit]").click()
         p.wait_for_selector(".modal h2:has-text('məmnuniyyəti')")
         p.evaluate("document.querySelectorAll('.modal-back').forEach(m=>m.remove())")

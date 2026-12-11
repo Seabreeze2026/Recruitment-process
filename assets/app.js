@@ -209,6 +209,145 @@
     <path d="M8 26c6-8 16-10 24-4 6 5 13 5 20 0-4 8-13 11-21 7S14 22 8 26z" fill="#7fd3dd"/><path d="M10 42c8-5 15-4 21 0s14 4 21-1c-5 7-13 10-21 7s-13-7-21-6z" fill="#2aa6b6"/></svg>`;
   const brand = (dark) => `<div class="brand">${LOGO}<div class="brand-name">Seabreeze<small>İşə Qəbul Platforması</small></div></div>`;
 
+  /* ======================= TARİX (gün.ay.il) VƏ SAAT (24 saat) ======================= */
+  // Brauzerin öz tarix/saat xanaları Windows dilinə görə ay/gün/il və AM/PM göstərir.
+  // Ona görə bütün belə xanalar avtomatik olaraq öz xanalarımızla əvəz olunur.
+  const isoToDmy = (iso) => isDate(iso) ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '';
+  function dmyToIso(str) {
+    const m = String(str || '').trim().match(/^(\d{1,2})[.\/\-\s](\d{1,2})[.\/\-\s](\d{2}|\d{4})$/);
+    if (!m) return null;
+    const y = m[3].length === 2 ? '20' + m[3] : m[3];
+    const iso = `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    const dt = new Date(iso + 'T00:00:00Z');
+    return isNaN(dt) || dt.toISOString().slice(0, 10) !== iso ? null : iso;
+  }
+  function normTime(str) {
+    const s = String(str || '').trim();
+    if (!s) return '';
+    let h, m;
+    const mm = s.match(/^(\d{1,2})\s*[:.,\s]\s*(\d{1,2})$/);
+    if (mm) { h = +mm[1]; m = +mm[2]; }
+    else if (/^\d{1,4}$/.test(s)) { if (s.length <= 2) { h = +s; m = 0; } else { h = +s.slice(0, s.length - 2); m = +s.slice(-2); } }
+    else return null;
+    if (h > 23 || m > 59) return null;
+    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+  }
+  function enhanceTime(inp) {
+    if (inp.dataset.t24) return;
+    inp.dataset.t24 = '1';
+    inp.type = 'text'; inp.inputMode = 'numeric'; inp.maxLength = 5; inp.placeholder = 'SS:DD'; inp.autocomplete = 'off';
+    inp.classList.add('time24');
+    if (!document.getElementById('timeList')) {
+      const dl = document.createElement('datalist'); dl.id = 'timeList';
+      const list = []; for (let h = 7; h <= 21; h++) ['00', '15', '30', '45'].forEach(m => list.push(String(h).padStart(2, '0') + ':' + m));
+      dl.innerHTML = list.map(t => `<option value="${t}">`).join('');
+      document.body.appendChild(dl);
+    }
+    inp.setAttribute('list', 'timeList');
+    const fix = () => { const v = normTime(inp.value); inp.classList.toggle('bad', v === null); if (v !== null && v !== inp.value) inp.value = v; };
+    inp.addEventListener('change', fix);
+    inp.addEventListener('blur', fix);
+  }
+  function enhanceDate(hidden) {
+    if (hidden.dataset.dp) return;
+    hidden.dataset.dp = '1';
+    const vis = document.createElement('input');
+    vis.type = 'text'; vis.className = 'date-dmy'; vis.placeholder = 'gg.aa.iiii'; vis.autocomplete = 'off'; vis.maxLength = 10; vis.inputMode = 'numeric';
+    if (hidden.name) vis.dataset.for = hidden.name;
+    if (hidden.dataset.k) vis.dataset.kfor = hidden.dataset.k;
+    if (hidden.dataset.filter) vis.dataset.ffor = hidden.dataset.filter;
+    if (hidden.title) vis.title = hidden.title;
+    vis.value = isoToDmy(hidden.value);
+    vis.disabled = hidden.disabled;
+    const wrap = document.createElement('span');
+    wrap.className = 'dp-wrap';
+    hidden.parentNode.insertBefore(wrap, hidden);
+    hidden.type = 'hidden';
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'dp-btn'; btn.tabIndex = -1; btn.title = 'Təqvim'; btn.innerHTML = ic('cal');
+    wrap.appendChild(vis); wrap.appendChild(btn); wrap.appendChild(hidden);
+    // gizli xana dəyişəndə (məs. kod tərəfindən) görünən xananı yenilə
+    new MutationObserver(() => { vis.disabled = hidden.disabled; }).observe(hidden, { attributes: true, attributeFilter: ['disabled'] });
+    const setIso = (iso) => {
+      vis.value = isoToDmy(iso);
+      vis.classList.remove('bad');
+      if (hidden.value !== iso) {
+        hidden.value = iso;
+        hidden.dispatchEvent(new Event('input', { bubbles: true }));
+        hidden.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    };
+    const sync = () => {
+      const t = vis.value.trim();
+      if (!t) return setIso('');
+      const iso = dmyToIso(t);
+      const min = hidden.getAttribute('min'), max = hidden.getAttribute('max');
+      if (!iso || (min && iso < min) || (max && iso > max)) { vis.classList.add('bad'); vis.title = !iso ? 'Tarixi gün.ay.il şəklində yazın (məs. 25.11.2026)' : 'Bu tarix seçilə bilməz'; return; }
+      setIso(iso);
+    };
+    vis.addEventListener('input', () => {
+      // rəqəmləri yazdıqca nöqtələr avtomatik qoyulur: 25112026 → 25.11.2026
+      const d = vis.value.replace(/\D/g, '');
+      if (/^\d{2}(\.\d{2})?\.?\d*$|^\d+$/.test(vis.value) && d.length >= 3) vis.value = d.slice(0, 2) + '.' + d.slice(2, 4) + (d.length > 4 ? '.' + d.slice(4, 8) : '');
+      if (/\d{4}$/.test(vis.value) && dmyToIso(vis.value)) sync();
+    });
+    vis.addEventListener('change', sync);
+    vis.addEventListener('blur', sync);
+    btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (!vis.disabled) openCal(vis, hidden, setIso); });
+  }
+  let calPop = null;
+  function closeCal() { if (calPop) { calPop.remove(); calPop = null; } }
+  function openCal(vis, hidden, setIso) {
+    closeCal();
+    const min = hidden.getAttribute('min'), max = hidden.getAttribute('max');
+    const sel = hidden.value || '';
+    let view = (sel || today()).slice(0, 7);
+    const pop = document.createElement('div');
+    pop.className = 'dp-pop';
+    const draw = () => {
+      const y = +view.slice(0, 4), m = +view.slice(5, 7);
+      const first = new Date(Date.UTC(y, m - 1, 1)), lead = (first.getUTCDay() + 6) % 7, dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      let cells = '';
+      for (let i = 0; i < lead; i++) cells += '<span></span>';
+      for (let dd = 1; dd <= dim; dd++) {
+        const iso = `${view}-${String(dd).padStart(2, '0')}`;
+        const off = (min && iso < min) || (max && iso > max);
+        cells += `<button type="button" data-d="${iso}" class="${iso === sel ? 'sel' : ''} ${iso === today() ? 'tod' : ''}" ${off ? 'disabled' : ''}>${dd}</button>`;
+      }
+      pop.innerHTML = `<div class="dp-head"><button type="button" data-nav="-1">‹</button><b>${MONTHS[m - 1]} ${y}</b><button type="button" data-nav="1">›</button></div>
+        <div class="dp-grid">${WEEKDAYS.map(w => `<i>${w}</i>`).join('')}${cells}</div>
+        <div class="dp-foot"><button type="button" data-d="${today()}" ${(max && today() > max) || (min && today() < min) ? 'disabled' : ''}>Bu gün</button><button type="button" data-clear="1">Təmizlə</button></div>`;
+    };
+    draw();
+    pop.addEventListener('mousedown', (e) => e.preventDefault());
+    pop.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const b = e.target.closest('button'); if (!b || b.disabled) return;
+      if (b.dataset.nav) { view = addMonths(view + '-01', +b.dataset.nav).slice(0, 7); draw(); return; }
+      if (b.dataset.clear) { setIso(''); closeCal(); return; }
+      if (b.dataset.d) { setIso(b.dataset.d); closeCal(); }
+    });
+    document.body.appendChild(pop);
+    const r = vis.getBoundingClientRect();
+    const h = pop.offsetHeight;
+    pop.style.left = Math.min(r.left, window.innerWidth - pop.offsetWidth - 8) + 'px';
+    pop.style.top = (r.bottom + h + 8 > window.innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+    calPop = pop;
+  }
+  document.addEventListener('mousedown', (e) => { if (calPop && !calPop.contains(e.target) && !e.target.closest('.dp-btn')) closeCal(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCal(); });
+  window.addEventListener('resize', closeCal);
+  document.addEventListener('scroll', closeCal, true);
+  function enhanceInputs(root) {
+    if (!root || !root.querySelectorAll) return;
+    if (root.matches && root.matches('input[type=date]')) enhanceDate(root);
+    if (root.matches && root.matches('input[type=time]')) enhanceTime(root);
+    $$('input[type=date]', root).forEach(enhanceDate);
+    $$('input[type=time]', root).forEach(enhanceTime);
+  }
+  new MutationObserver((muts) => { muts.forEach(mu => mu.addedNodes.forEach(n => { if (n.nodeType === 1) enhanceInputs(n); })); })
+    .observe(document.documentElement, { childList: true, subtree: true });
+
   /* ======================= MODAL ======================= */
   function formData(form) {
     const o = {};
@@ -220,7 +359,7 @@
         else o[el.name] = el.checked;
         return;
       }
-      o[el.name] = el.value.trim();
+      o[el.name] = el.classList.contains('time24') ? (normTime(el.value) || el.value.trim()) : el.value.trim();
     });
     return o;
   }
@@ -1435,11 +1574,11 @@
 
   /* ======================= MÜSAHİBƏLƏR ======================= */
   function interviewTable(ints, compact) {
-    return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tarix</th><th>Saat</th>${compact ? '' : '<th>Namizəd</th><th>Vakansiya</th>'}<th>Aparan</th><th>Növ</th><th>Status</th><th>Nəticə</th><th>Qiymət</th></tr></thead><tbody>
+    return `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tarix</th><th>Saat</th>${compact ? '' : '<th>Namizəd</th><th>Vakansiya</th><th>Mənbə</th>'}<th>Aparan</th><th>Növ</th><th>Status</th><th>Nəticə</th><th>Qiymət</th></tr></thead><tbody>
       ${ints.map(m => {
         const sc = scOfInt(m.id), pend = sc.filter(s => s.status === 'Gözlənilir').length;
         return `<tr class="click" data-act="openInterview" data-id="${m.id}"><td class="nowrap">${fmtD(m.date)}</td><td class="nowrap">${esc(m.startTime)}${m.endTime ? '–' + esc(m.endTime) : ''}</td>
-        ${compact ? '' : `<td><b>${esc(candName(m.candidateId))}</b></td><td class="small">${m.vacancyId ? esc(vacTitle(m.vacancyId)) : '<span class="badge b-purple">Vakansiyasız</span>'}</td>`}
+        ${compact ? '' : `<td><b>${esc(candName(m.candidateId))}</b></td><td class="small">${m.vacancyId ? esc(vacTitle(m.vacancyId)) : '<span class="badge b-purple">Vakansiyasız</span>'}</td><td class="small">${esc((S.ix.cand[m.candidateId] || {}).source || '—')}</td>`}
         <td class="small">${esc(shortName(userName(m.recruiterId)))}</td><td class="small">${esc(m.type || '—')}<div class="muted">${esc(m.format || '')}</div></td><td>${attBadge(m)}</td><td>${resultBadge(m.result)}</td>
         <td>${scoreChip(intAvg(m.id), S.ix.vac[m.vacancyId]) || ''}${pend ? ` <span class="badge b-warn" title="Gözləyən link">${pend} link</span>` : ''}</td></tr>`;
       }).join('')}</tbody></table></div>`;
@@ -1503,6 +1642,7 @@
     const hiddenCount = sc.filter(x => x.hidden).length;
     const mine = sc.find(x => x.userId === S.data.user.id);
     const avg = m.id ? intAvg(m.id) : null;
+    const cand0 = S.ix.cand[m.candidateId || (a && a.candidateId) || preset.candidateId] || {};
     const candOpts = sortBy(S.data.candidates, c => c.fullName).map(c => `<option value="${esc(c.fullName)} · ${esc(c.id)}">${esc(c.phone || '')}</option>`).join('');
     const scoresHtml = !m.id ? '' : `<div class="form-section">Qiymətləndirmə kartları</div><div class="full">
         ${sc.length ? `<table class="tbl" style="margin-bottom:10px;border:1px solid var(--line);border-radius:12px"><thead><tr><th>Qiymətləndirən</th><th>Status</th><th>Orta bal</th><th>Tövsiyə</th><th></th></tr></thead><tbody>
@@ -1533,6 +1673,10 @@
       foot: edit ? `${m.id ? `<button type="button" class="btn btn-danger" data-act="deleteInterview" data-id="${m.id}" style="margin-right:auto">Sil</button>` : ''}<button type="button" class="btn" data-close>İmtina</button><button type="submit" class="btn btn-primary">Yadda saxla</button>` : `<button type="button" class="btn" data-close>Bağla</button>`,
       body: `<fieldset style="border:none;padding:0;margin:0" ${edit ? '' : 'disabled'}><div class="form-grid">
         ${ctxHtml}
+        <div class="form-section">Namizəd məlumatı</div>
+        ${field('Namizədin gəlmə mənbəyi', `<select name="candidateSource" id="cSrc">${opts(s.sources, cand0.source || (isNew && startMode === 'gen' && !cand0.id ? 'Şəxsi müraciət' : ''), 'Seçin…')}</select>`)}
+        ${field('Ə/H gözləntisi (AZN)', `<input name="candidateSalary" id="cSal" type="number" min="0" step="10" value="${esc(cand0.salaryExpectation)}" placeholder="məs. 1200">`)}
+        <div class="form-section">Müsahibə</div>
         ${field('Müsahibəni aparan recruiter', `<select name="recruiterId" id="condSel">${conductorOptions(appId, startMode === 'gen', m.recruiterId)}</select>`, { req: 1 })}
         ${field('Müsahibə növü', `<select name="type">${opts(s.interviewTypes, m.type || 'Panel müsahibə (qarışıq)')}</select>`)}
         ${field('Format', `<select name="format">${opts(s.formats, m.format || 'Oflayn')}</select>`)}
@@ -1565,6 +1709,13 @@
           form._updateCond(); refreshCond();
         }));
         $('#appSel', form).addEventListener('change', refreshCond);
+        const fillCand = (cid) => {
+          const c = S.ix.cand[cid]; if (!c) return;
+          $('#cSrc', form).value = c.source || ($('#cSrc', form).value || '');
+          $('#cSal', form).value = c.salaryExpectation || '';
+        };
+        $('#appSel', form).addEventListener('change', () => { const aa = S.ix.app[$('#appSel', form).value]; if (aa) fillCand(aa.candidateId); });
+        form.querySelector('[name=candPick]').addEventListener('change', (e) => { const mm = String(e.target.value).match(/(N-\d+)\s*$/); if (mm) fillCand(mm[1]); });
       },
       onSubmit: async (d) => {
         if (!edit) return;
@@ -1845,7 +1996,8 @@
     });
   }
   async function exportRows(name, headers, rows) {
-    const file = `${name}_${today()}`;
+    const file = `${name}_${isoToDmy(today())}`;
+    rows = rows.map(r => r.map(c => (typeof c === 'string' && isDate(c)) ? isoToDmy(c) : c));
     await loadXlsx();
     if (window.XLSX) {
       const ws = window.XLSX.utils.aoa_to_sheet([headers].concat(rows));
@@ -1870,8 +2022,8 @@
         S.data.candidates.map(c => [c.id, c.fullName, c.phone, c.email, c.cvUrl, c.source, c.sourceNote, c.salaryExpectation, appsOfCand(c.id).map(a => `${vacTitle(a.vacancyId)} (${a.stage})`).join('; '), toDay(c.createdAt)]));
     },
     exportInterviews() {
-      exportRows('Müsahibələr', ['ID', 'Tarix', 'Başlama', 'Bitmə', 'Namizəd', 'Vakansiya', 'Şirkət', 'Aparan', 'Növ', 'Format', 'İR iştirakçılar', 'Rəhbərlər', 'Tapşırıq', 'Tapşırıq nəticəsi', 'İştirak', 'Gəlməmə səbəbi', 'Nəticə', 'Orta qiymət', 'Rəy', 'Nəticə daxil edilib'],
-        sortBy(S.data.interviews, m => m.date + m.startTime).map(m => { const v = S.ix.vac[m.vacancyId] || {}; const avg = intAvg(m.id); return [m.id, m.date, m.startTime, m.endTime, candName(m.candidateId), vacTitle(m.vacancyId), v.company || '', userName(m.recruiterId), m.type, m.format, m.participantsHR, m.participantsManagers, m.taskType, m.taskResult, m.attendance, m.absenceReason, m.result, avg == null ? '' : Math.round(avg * 100) / 100, m.comment, toDay(m.resultEnteredAt)]; }));
+      exportRows('Müsahibələr', ['ID', 'Tarix', 'Başlama', 'Bitmə', 'Namizəd', 'Mənbə', 'Ə/H gözləntisi', 'Vakansiya', 'Şirkət', 'Aparan', 'Növ', 'Format', 'İR iştirakçılar', 'Rəhbərlər', 'Tapşırıq', 'Tapşırıq nəticəsi', 'İştirak', 'Gəlməmə səbəbi', 'Nəticə', 'Orta qiymət', 'Rəy', 'Nəticə daxil edilib'],
+        sortBy(S.data.interviews, m => m.date + m.startTime).map(m => { const v = S.ix.vac[m.vacancyId] || {}; const avg = intAvg(m.id); return [m.id, m.date, m.startTime, m.endTime, candName(m.candidateId), (S.ix.cand[m.candidateId] || {}).source || '', (S.ix.cand[m.candidateId] || {}).salaryExpectation || '', vacTitle(m.vacancyId), v.company || '', userName(m.recruiterId), m.type, m.format, m.participantsHR, m.participantsManagers, m.taskType, m.taskResult, m.attendance, m.absenceReason, m.result, avg == null ? '' : Math.round(avg * 100) / 100, m.comment, toDay(m.resultEnteredAt)]; }));
     },
     exportPerf() {
       if (!S.perf) return;

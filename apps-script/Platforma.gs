@@ -10,7 +10,7 @@
 
 var APP = {
   SCHEMA_VERSION: 3,
-  BUILD: '2026-11-30.2',          // kod versiyası — API ünvanını brauzerdə açanda görünür
+  BUILD: '2026-12-11.1',          // kod versiyası — API ünvanını brauzerdə açanda görünür
   SESSION_HOURS: 12,            // "Məni xatırla" seçilməyəndə
   REMEMBER_DAYS: 30,            // "Məni xatırla" seçiləndə
   LOCK_AFTER: 5,
@@ -1075,6 +1075,20 @@ function saveInterview_(ctx, d) {
     rec.resultEnteredAt = rec.attendance ? nowIso_() : '';
     t.insert(rec);
     audit_(ctx, v ? 'Müsahibə yaradıldı' : 'Vakansiyasız müsahibə yaradıldı', 'Interviews', id, rec.date + ' ' + rec.startTime);
+  }
+  // Namizədin gəlmə mənbəyi və ə/h gözləntisi müsahibə formasından da dəyişdirilə bilər
+  var cu = {};
+  var cand = T_('Candidates').get(candidateId);
+  if (cand && d.candidateSource !== undefined && String(d.candidateSource) !== String(cand.source || '')) cu.source = String(d.candidateSource || '');
+  if (cand && d.candidateSalary !== undefined) {
+    var sal = num_(d.candidateSalary);
+    if (String(d.candidateSalary).trim() !== '' && (sal === null || sal < 0)) throw new Error('Ə/H gözləntisi düzgün deyil.');
+    var nv = sal === null ? '' : sal;
+    if (String(nv) !== String(cand.salaryExpectation === undefined ? '' : cand.salaryExpectation)) cu.salaryExpectation = nv;
+  }
+  if (cand && Object.keys(cu).length) {
+    T_('Candidates').update(candidateId, cu);
+    audit_(ctx, 'Namizəd məlumatı (müsahibədən)', 'Candidates', candidateId, Object.keys(cu).join(', '));
   }
   return { bundle: bundle_(ctx), id: id };
 }
