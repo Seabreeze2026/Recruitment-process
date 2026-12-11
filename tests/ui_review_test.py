@@ -1,0 +1,58 @@
+# Toplu mərhələ qərarı testi (əvvəlcə: node tests/server.js)
+from playwright.sync_api import sync_playwright
+B = "http://localhost:8080/?api=/api"
+errs = []
+def top(p): return p.locator(".modal-back").last
+with sync_playwright() as pw:
+    br = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
+    p = br.new_page(viewport={"width": 1500, "height": 1000})
+    p.on("pageerror", lambda e: errs.append(str(e)))
+    p.goto(B); p.wait_for_timeout(1200)
+    p.click(".seg-tabs button[data-tab=rec]"); p.wait_for_selector("select[name=username] option[value=sebnem]", state="attached")
+    p.select_option("select[name=username]", "sebnem"); p.fill("input[name=password]", "Test2026"); p.click("button[type=submit]")
+    p.wait_for_selector(".sidebar"); p.goto(B + "#/vacancies"); p.wait_for_selector(".tbl")
+    p.click("tr:has-text('Backend developer')"); p.wait_for_selector(".vac-hero")
+    p.screenshot(path="/tmp/shots/40_vac_funnel.png")
+    p.click("button[data-act=stageReview]"); p.wait_for_selector(".modal.xl")
+    f = top(p)
+    assert f.locator("tr[data-id]").count() == 4, f.locator("tr[data-id]").count()
+    f.locator("button[data-all=pass]").click()
+    rows = f.locator("tr[data-id]")
+    rows.nth(3).locator("input[value=fail]").check()
+    assert "Keçdi: 3" in f.locator("#rvSum").inner_text().replace("\n", " ")
+    p.screenshot(path="/tmp/shots/41_review_muraciet.png")
+    f.locator("button[type=submit]").click()
+    p.wait_for_selector(".err-slot:has-text('imtina səbəbini')")
+    f.locator("select[name=rejectReason]").select_option(index=1)
+    f.locator("button[type=submit]").click()
+    p.wait_for_selector(".toast:has-text('3 namizəd \"İlkin söhbət\" mərhələsinə keçdi')")
+    # İlkin söhbət: 3 yeni + Quliyev Tural
+    p.wait_for_timeout(400)
+    p.click("button[data-act=stageReview]"); p.wait_for_selector(".modal.xl")
+    f = top(p)
+    f.locator("button[data-rstage='İlkin söhbət']").click(); p.wait_for_timeout(300)
+    f = top(p)
+    n = f.locator("tr[data-id]").count(); assert n == 4, n
+    f.locator("tr[data-id]").nth(0).locator("input[value=pass]").check()
+    f.locator("tr[data-id]").nth(0).locator("[data-note]").fill("Yaxşı təəssürat")
+    f.locator("tr[data-id]").nth(1).locator("input[value=pass]").check()
+    f.locator("button[type=submit]").click()
+    p.wait_for_selector(".toast:has-text('2 namizəd \"Tapşırıq\" mərhələsinə keçdi')")
+    p.wait_for_timeout(400)
+    # Tapşırıq: nəticə məcburi deyil
+    p.click("button[data-act=stageReview]"); p.wait_for_selector(".modal.xl")
+    f = top(p)
+    f.locator("button[data-rstage='Tapşırıq']").click(); p.wait_for_timeout(300)
+    f = top(p)
+    assert f.locator("th:has-text('Tapşırıq nəticəsi')").count() == 1
+    f.locator("tr[data-id]").nth(0).locator("input[value=pass]").check()
+    f.locator("tr[data-id]").nth(0).locator("[data-note]").fill("8/10")
+    f.locator("tr[data-id]").nth(1).locator("input[value=pass]").check()
+    p.screenshot(path="/tmp/shots/42_review_task.png")
+    f.locator("button[type=submit]").click()
+    p.wait_for_selector(".toast:has-text('\"Müsahibə\" mərhələsinə keçdi')")
+    print("Toast:", p.locator(".toast").last.inner_text())
+    p.wait_for_timeout(400)
+    p.screenshot(path="/tmp/shots/43_vac_after.png", full_page=True)
+    print("Səhifə xətaları:", errs or "yoxdur"); assert not errs
+    print("OK"); br.close()

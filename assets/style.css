@@ -414,3 +414,12 @@ input.bad { border-color: var(--bad) !important; box-shadow: 0 0 0 3px rgba(196,
 .dp-foot button { border: none; background: none; color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; padding: 6px 8px; border-radius: 8px; }
 .dp-foot button:hover:not(:disabled) { background: var(--accent-soft); }
 .dp-foot button:disabled { color: #c8d2d9; }
+
+/* ---------- Toplu mərhələ qərarı ---------- */
+.rv-pick { display: flex; gap: 6px; }
+.rv-pick label { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; cursor: pointer; font-size: 13px; font-weight: 600; white-space: nowrap; background: #fff; }
+.rv-pick input { margin: 0; accent-color: var(--accent); }
+.rv-pick label.rv-pass:has(input:checked) { border-color: var(--good); color: var(--good); background: #e8f6ed; }
+.rv-pick label.rv-fail:has(input:checked) { border-color: var(--bad); color: var(--bad); background: #fdecea; }
+.rv-tbl input[data-note] { width: 100%; min-width: 160px; }
+.rv-tbl thead th { position: sticky; top: 0; background: #fff; z-index: 1; }

@@ -4,7 +4,7 @@
   const { call, esc, toast, store } = window.RP;
 
   /* ======================= SABİTLƏR ======================= */
-  const STAGES = ['Müraciət', 'İlkin söhbət', 'Müsahibə', 'Tapşırıq', 'Final', 'Təklif', 'İşə qəbul', 'İmtina'];
+  const STAGES = ['Müraciət', 'İlkin söhbət', 'Tapşırıq', 'Müsahibə', 'Final', 'Təklif', 'İşə qəbul', 'İmtina'];
   const CLOSED = ['İşə qəbul', 'İmtina'];
   const V_STATUSES = ['Açıq', 'Dayandırılıb', 'Bağlandı', 'Ləğv edildi'];
   const DIFFICULTY = ['Asan', 'Orta', 'Çətin'];
@@ -139,6 +139,7 @@
   const isMain = (v) => v && v.recruiterId === S.data.user.id;
   const isMember = (v) => !!v && (isAdmin() || isMain(v) || assistantsOf(v).includes(S.data.user.id));
   const canManage = (v) => !!v && (isAdmin() || isMain(v));
+  const REVIEW_STAGES = ['Müraciət', 'İlkin söhbət', 'Tapşırıq'];
   const stagesFor = (v) => STAGES.filter(s => s !== 'Tapşırıq' || !v || v.hasTask !== 'false');
   const isHist = (v) => !!v && v.historical === 'true';
   // vakansiya üzrə ümumi müraciət: yazılmış say və ya sistemdəki qeydlər (hansı çoxdursa)
@@ -968,6 +969,7 @@
       { l: 'Ümumi müraciət', n: total || null, hint: total ? '' : 'yazılmayıb' },
       { l: 'Seçilən (sistemdə)', n: apps.length },
       { l: 'İlkin söhbət', n: reachedCount(apps, 'İlkin söhbət') },
+      ...(v.hasTask !== 'false' ? [{ l: 'Tapşırıq', n: reachedCount(apps, 'Tapşırıq') }] : []),
       { l: 'Müsahibə', n: reachedCount(apps, 'Müsahibə') },
       { l: 'Təklif', n: reachedCount(apps, 'Təklif') },
       { l: 'İşə qəbul', n: apps.filter(a => a.stage === 'İşə qəbul').length }
@@ -994,6 +996,7 @@
     return `<div class="card" style="margin-bottom:20px"><div class="card-head bordered"><h3>Namizədlər</h3><div class="actions small">
         <button class="btn btn-sm ${!f.stage ? 'btn-primary' : ''}" data-act="vdStage" data-stage="">Hamısı (${apps.length})</button>
         ${counts.filter(c => c.n).map(c => `<button class="btn btn-sm ${f.stage === c.st ? 'btn-primary' : ''}" data-act="vdStage" data-stage="${esc(c.st)}">${esc(c.st)}: ${c.n}</button>`).join('')}
+        ${member && apps.some(a => REVIEW_STAGES.includes(a.stage)) ? `<button class="btn btn-sm btn-primary" data-act="stageReview" data-id="${v.id}">✓ Toplu qərar</button>` : ''}
         <a class="btn btn-sm" href="#/board" data-act="boardFor" data-id="${v.id}">Lövhədə aç</a></div></div>
       ${bar}
       ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>${member ? `<th style="width:44px" data-act="selAll" data-on="${allSel ? '0' : '1'}"><input type="checkbox" ${allSel ? 'checked' : ''} aria-label="Hamısını seç"></th>` : ''}<th>Namizəd</th><th>Mərhələ</th><th class="right">${isHist(v) ? 'Mərhələ tarixi' : 'Mərhələdə'}</th><th>Son müsahibə</th><th>Qiymət</th><th>Mənbə</th></tr></thead><tbody>
@@ -1017,6 +1020,68 @@
     bulkResult(total, okWord);
   }
   const selVacancy = () => S.ix.vac[S.selVac];
+
+  /* ---- Toplu mərhələ qərarı: Müraciət / İlkin söhbət / Tapşırıq — hər namizədə ✓ keçdi və ya ✗ keçmədi ---- */
+  function stageReviewModal(v, stage) {
+    if (!v) return;
+    const flow = flowFor(v), s = S.data.settings, t = today();
+    const stages = REVIEW_STAGES.filter(st => flow.includes(st));
+    const countOf = (st) => appsOfVac(v.id).filter(a => a.stage === st).length;
+    stage = stage || (S.f.vd.stage && stages.includes(S.f.vd.stage) ? S.f.vd.stage : stages.find(st => countOf(st)) || stages[0]);
+    const next = flow[flow.indexOf(stage) + 1];
+    const list = sortBy(appsOfVac(v.id).filter(a => a.stage === stage), a => candName(a.candidateId));
+    const noteLbl = stage === 'Tapşırıq' ? 'Tapşırıq nəticəsi (istəyə bağlı)' : stage === 'İlkin söhbət' ? 'Qeyd (istəyə bağlı)' : '';
+    const noteVal = (a) => stage === 'Tapşırıq' ? a.taskResult : a.stageNote;
+    const title = { 'Müraciət': 'Müraciətlər: kim ilkin söhbətə keçir?', 'İlkin söhbət': 'İlkin söhbət nəticəsi', 'Tapşırıq': 'Tapşırıq nəticəsi' }[stage];
+    const md = modal({
+      title: `${esc(title)} — ${esc(v.title)}`, size: 'xl',
+      body: `<div class="seg" style="margin-bottom:14px">${stages.map(st => `<button type="button" data-rstage="${esc(st)}" class="${st === stage ? 'active' : ''}">${esc(st)} (${countOf(st)})</button>`).join('')}</div>
+        ${list.length ? `<div class="info-box small" style="margin-bottom:12px">Hər namizəd üçün seçin: <b>✓ Keçdi</b> → "${esc(next)}" mərhələsinə keçəcək; <b>✗ Keçmədi</b> → imtina kimi qeyd olunacaq. Seçilməyənlər olduğu yerdə qalır.${noteLbl ? ' Nəticə/qeyd yazmaq məcburi deyil.' : ''}</div>
+        <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;align-items:center"><button type="button" class="btn btn-sm" data-all="pass">✓ Hamısı keçdi</button><button type="button" class="btn btn-sm" data-all="fail">✗ Hamısı keçmədi</button><button type="button" class="btn btn-sm" data-all="">Seçimi təmizlə</button><span id="rvSum" class="small muted" style="margin-left:auto"></span></div>
+        <div class="tbl-wrap" style="max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:12px"><table class="tbl rv-tbl"><thead><tr><th>Namizəd</th><th>Mənbə</th><th style="width:230px">Qərar</th>${noteLbl ? `<th>${esc(noteLbl)}</th>` : ''}</tr></thead><tbody>
+        ${list.map(a => { const c = S.ix.cand[a.candidateId] || {}; return `<tr data-id="${a.id}"><td><b>${esc(c.fullName)}</b><div class="muted small">${esc(c.phone || '')}</div></td><td class="small">${esc(c.source || '—')}</td>
+          <td><div class="rv-pick"><label class="rv-pass"><input type="radio" name="rv_${a.id}" value="pass"> ✓ Keçdi</label><label class="rv-fail"><input type="radio" name="rv_${a.id}" value="fail"> ✗ Keçmədi</label></div></td>
+          ${noteLbl ? `<td><input data-note value="${esc(noteVal(a) || '')}" placeholder="${stage === 'Tapşırıq' ? 'məs. 8/10, yaxşı' : 'qısa qeyd'}"></td>` : ''}</tr>`; }).join('')}
+        </tbody></table></div>
+        <div class="form-grid" style="margin-top:14px">
+          ${field('Keçməyənlər üçün imtina səbəbi', `<select name="rejectReason">${opts(s.rejectReasonsUs, '', 'Seçin…')}</select>`, { attr: 'id="rvReason"' })}
+          ${isHist(v) ? field('Tarix (keçmiş vakansiya)', `<input type="date" name="date" value="${t}" min="${esc(v.openedAt || '')}" max="${t}">`, { req: 1 }) : ''}
+        </div>` : `<div class="empty">Bu mərhələdə namizəd yoxdur.</div>`}`,
+      submitText: 'Təsdiq et',
+      onOpen: (form) => {
+        const upd = () => {
+          const rows = $$('tr[data-id]', form);
+          const p = rows.filter(r => (r.querySelector('input:checked') || {}).value === 'pass').length;
+          const f = rows.filter(r => (r.querySelector('input:checked') || {}).value === 'fail').length;
+          const sum = $('#rvSum', form); if (sum) sum.innerHTML = `Keçdi: <b style="color:var(--good)">${p}</b> · Keçmədi: <b style="color:var(--bad)">${f}</b> · Qərarsız: ${rows.length - p - f}`;
+          const rr = $('#rvReason', form); if (rr) rr.style.display = f ? '' : 'none';
+          rows.forEach(r => { const vv = (r.querySelector('input:checked') || {}).value; r.style.background = vv === 'pass' ? '#eef8f1' : vv === 'fail' ? '#fdf0ee' : ''; });
+        };
+        form.addEventListener('change', upd);
+        $$('[data-all]', form).forEach(b => b.addEventListener('click', () => {
+          $$('tr[data-id]', form).forEach(r => { r.querySelectorAll('input[type=radio]').forEach(i => { i.checked = i.value === b.dataset.all; }); });
+          upd();
+        }));
+        $$('[data-rstage]', form).forEach(b => b.addEventListener('click', () => { md.el.remove(); stageReviewModal(v, b.dataset.rstage); }));
+        upd();
+      },
+      onSubmit: async (d, form) => {
+        const items = $$('tr[data-id]', form).map(r => ({ id: r.dataset.id, decision: (r.querySelector('input:checked') || {}).value || '', note: r.querySelector('[data-note]') ? r.querySelector('[data-note]').value.trim() : '' }));
+        const changed = items.filter(it => it.decision || it.note !== (stage === 'Tapşırıq' ? S.ix.app[it.id].taskResult || '' : S.ix.app[it.id].stageNote || ''));
+        if (!changed.length) throw new Error('Heç bir namizəd üçün qərar seçilməyib.');
+        const nFail = changed.filter(it => it.decision === 'fail').length;
+        if (nFail && !d.rejectReason) throw new Error('Keçməyənlər üçün imtina səbəbini seçin.');
+        if (isHist(v) && !isDate(d.date)) throw new Error('Tarixi daxil edin.');
+        const res = await act('stageReview', { vacancyId: v.id, stage, date: d.date, rejectReason: d.rejectReason, items: changed });
+        S.sel = new Set(); render();
+        const parts = [];
+        if (res.passed) parts.push(`${res.passed} namizəd "${res.next}" mərhələsinə keçdi`);
+        if (res.failed) parts.push(`${res.failed} namizəd imtina kimi qeyd olundu`);
+        if (res.noted) parts.push(`${res.noted} qeyd yadda saxlandı`);
+        toast((parts.join(', ') || 'Yadda saxlandı') + '.' + (res.skipped && res.skipped.length ? ` ${res.skipped.length} keçid alınmadı: ${res.skipped.map(x => candName((S.ix.app[x.id] || {}).candidateId) + ' — ' + x.reason).join('; ')}` : ''), res.skipped && res.skipped.length);
+      }
+    });
+  }
 
   /* ---- CV oxuma (brauzerdə; fayl heç yerə göndərilmir) ---- */
   const loadedScripts = {};
@@ -1538,6 +1603,7 @@
           <span class="muted small">${days(a.stageChangedAt, t)} gündür bu mərhələdə</span>${scoreChip(appAvg(a.id), v)}
           <span style="margin-left:auto" class="actions"><a class="btn btn-sm" href="#" data-act="openCandidate" data-id="${c.id}">Namizəd kartı</a><a class="btn btn-sm" href="#/vacancy/${esc(v.id)}" data-close>Vakansiya</a></span></div>
         ${stepperHtml(a, v)}
+        ${a.stageNote || a.taskResult ? `<dl class="kv" style="margin:0 0 12px">${a.stageNote ? `<dt>İlkin söhbət qeydi</dt><dd>${esc(a.stageNote)}</dd>` : ''}${a.taskResult ? `<dt>Tapşırıq nəticəsi</dt><dd>${esc(a.taskResult)}</dd>` : ''}</dl>` : ''}
         ${edit ? `<div class="move-bar">
           ${next ? `<button type="button" class="btn btn-primary" data-act="stageTo" data-id="${a.id}" data-stage="${esc(next)}">Növbəti mərhələ: ${esc(next)} →</button>` : ''}
           ${back.length ? `<span class="sep"></span><select id="backSel">${opts(back.slice().reverse())}</select><button type="button" class="btn" data-act="stageBack" data-id="${a.id}">← Geri qaytar</button>` : ''}
@@ -2107,6 +2173,7 @@
         }
       });
     },
+    stageReview: (el) => stageReviewModal(S.ix.vac[el.dataset.id]),
     bulkStage: () => {
       const v = selVacancy();
       const flow = flowFor(v).filter(x => x !== 'Təklif' && x !== 'İşə qəbul');

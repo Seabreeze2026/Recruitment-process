@@ -33,12 +33,13 @@ if (process.env.SEED !== '0') {
   const cands = [['Sadıqzadə Yasəmən', '0501112233', 'LinkedIn', 1000, v1], ['Əhmədova Zümrüd', '0702223344', 'Tövsiyə', 1000, v1], ['Mollayeva Lamiyə', '0553334455', 'LinkedIn', 950, v1], ['Axmerova Zarina', '0514445566', 'Jobsearch', 900, v1], ['Həsənov Orxan', '0505556677', 'HeadHunt', 3200, v2], ['Quliyev Tural', '0556667788', 'LinkedIn', 3000, v2]];
   const a = cands.map(([nm, p, src, sal, v]) => { const r = must(call('saveCandidate', { fullName: nm, phone: p, source: src, salaryExpectation: sal, vacancyId: v }, s)); return r.bundle.applications.find(x => x.candidateId === r.id).id; });
   const iv = (app, d, st, en, att, res, extra, tk) => must(call('saveInterview', Object.assign({ applicationId: app, type: 'Panel müsahibə (qarışıq)', format: 'Oflayn', date: d, startTime: st, endTime: en, attendance: att, result: res, participantsManagers: 'Rüstəm Alışov' }, extra || {}), tk || s)).id;
-  [a[0], a[1], a[2], a[3]].forEach(x => path_(x, ['İlkin söhbət', 'Müsahibə'], s));
+  [a[0], a[1], a[2], a[3]].forEach(x => path_(x, ['İlkin söhbət', 'Tapşırıq', 'Müsahibə'], s));
   const m1 = iv(a[0], ago(25), '14:00', '14:30', 'İştirak edib', 'Bəyənildi', { comment: 'Texniki sualları uğurla cavablandırdı.' });
   iv(a[1], ago(25), '14:30', '', 'İştirak etməyib', '', { absenceReason: 'Başqa iş tapdı', recruiterId: ids.nesibe }, n);
   const m3 = iv(a[2], ago(24), '15:00', '15:20', 'İştirak edib', 'Bəyənilmədi', { comment: 'Təcrübəsi kifayət deyil.', recruiterId: ids.nesibe }, n);
   iv(a[3], ago(2), '11:00', '');
-  path_(a[4], ['İlkin söhbət', 'Müsahibə'], s); path_(a[5], ['İlkin söhbət'], s);
+  path_(a[4], ['İlkin söhbət', 'Tapşırıq', 'Müsahibə'], s); path_(a[5], ['İlkin söhbət'], s);
+  ['Babayev Kamran', 'Əliyeva Nərmin', 'Hüseynov Fuad', 'Məmmədli Səbinə'].forEach((nm, i) => must(call('saveCandidate', { fullName: nm, phone: '05011100' + (20 + i), source: 'Jobsearch', vacancyId: v2 }, s)));
   iv(a[4], sandbox.addDays_(t, 1), '10:00', '', '', '', { participantsManagers: 'Camal Babayev' });
   iv(a[5], t, '16:00', '', '', '', { participantsManagers: 'Camal Babayev' });
   const sc = { 'Peşəkar bilik': 4, 'Təcrübə': 4, 'Ünsiyyət bacarığı': 5, 'Motivasiya': 5, 'Komanda və mədəniyyət uyğunluğu': 4 };
@@ -48,7 +49,7 @@ if (process.env.SEED !== '0') {
   must(call('saveMyScorecard', { interviewId: m3, scores: { 'Peşəkar bilik': 2, 'Təcrübə': 2, 'Ünsiyyət bacarığı': 3, 'Motivasiya': 3, 'Komanda və mədəniyyət uyğunluğu': 3 }, recommendation: 'Tövsiyə etmirəm' }, n));
   must(call('updateApplication', { id: a[2], stage: 'İmtina', fields: { rejectBy: 'Biz', rejectReason: 'Təcrübə kifayət deyil' } }, n));
   must(call('updateApplication', { id: a[1], stage: 'İmtina', fields: { rejectBy: 'Namizəd', rejectReason: 'Başqa təklifi qəbul etdi' } }, s));
-  path_(a[0], ['Tapşırıq', 'Final'], s, { stage: 'Təklif', fields: { offerDate: ago(22), offerSalary: 1000 } });
+  path_(a[0], ['Final'], s, { stage: 'Təklif', fields: { offerDate: ago(22), offerSalary: 1000 } });
   must(call('updateApplication', { id: a[0], stage: 'İşə qəbul', fields: { offerResponseDate: ago(20), hireDate: ago(15) } }, s));
   // Nəsibənin bağlanmış vakansiyası (Emiliya köməkçi)
   const v3 = must(call('saveVacancy', { title: 'Resepsiyonist', company: 'BREEZE HOTEL MMC', department: 'Əməliyyatlar', hiringManager: 'Leyla Məmmədova', openedAt: ago(28), deadline: ago(3), salaryMin: 800, salaryMax: 900, difficulty: 'Orta', recruiterId: ids.nesibe, assistants: [ids.emiliya], hasTask: false }, n)).id;

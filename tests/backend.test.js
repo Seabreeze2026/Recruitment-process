@@ -135,10 +135,10 @@ ok('dublikat telefon və email aşkarlanır', () => {
 
 console.log('Mərhələlər ardıcıl keçilir');
 ok('mərhələ atlamaq olmur', () => fails(call('updateApplication', { id: aId, stage: 'Müsahibə' }, recToken), /ardıcıl.*İlkin söhbət/));
-ok('növbəti mərhələyə keçid', () => { step(aId, 'İlkin söhbət', recToken); step(aId, 'Müsahibə', rec2Token); });
+ok('növbəti mərhələyə keçid (tapşırıq müsahibədən əvvəl)', () => { step(aId, 'İlkin söhbət', recToken); fails(call('updateApplication', { id: aId, stage: 'Müsahibə' }, recToken), /Növbəti mərhələ: "Tapşırıq"/); step(aId, 'Tapşırıq', rec2Token); step(aId, 'Müsahibə', rec2Token); });
 ok('geri qaytarmaq yalnız təsdiqlə', () => {
   fails(call('updateApplication', { id: aId, stage: 'Müraciət' }, recToken), /təsdiq/);
-  const b = step(aId, 'İlkin söhbət', recToken, { back: true }).bundle;
+  const b = step(aId, 'Tapşırıq', recToken, { back: true }).bundle;
   const h = JSON.parse(b.applications.find(a => a.id === aId).stageHistory);
   assert.strictEqual(h[h.length - 1].kind, 'back');
   step(aId, 'Müsahibə', recToken);
@@ -197,10 +197,38 @@ ok('vakansiyasız (ümumi) müsahibə', () => {
   assert.match(must(call('publicForm', { token: t })).vacancy, /Ümumi müsahibə/);
 });
 
+console.log('Toplu mərhələ qərarı');
+ok('ilkin söhbət və tapşırıq toplu keçdi/keçmədi', () => {
+  const v3 = must(call('saveVacancy', { title: 'Satış meneceri', company: 'BREEZE HOTEL MMC', openedAt: daysAgo(10) }, recToken)).id;
+  const ids = ['Aaa Bbb', 'Ccc Ddd', 'Eee Fff', 'Ggg Hhh'].map((n, i) => { const c = must(call('saveCandidate', { fullName: n, phone: '05090000' + (10 + i), vacancyId: v3 }, recToken)); return c.bundle.applications.find(x => x.candidateId === c.id).id; });
+  fails(call('stageReview', { vacancyId: v3, stage: 'Müsahibə', items: [{ id: ids[0], decision: 'pass' }] }, recToken), /fərdi/);
+  fails(call('stageReview', { vacancyId: v3, stage: 'Müraciət', items: [{ id: ids[0], decision: 'fail' }] }, recToken), /imtina səbəbini/);
+  let r = must(call('stageReview', { vacancyId: v3, stage: 'Müraciət', rejectReason: 'Təcrübə kifayət deyil', items: [{ id: ids[0], decision: 'pass' }, { id: ids[1], decision: 'pass' }, { id: ids[2], decision: 'pass' }, { id: ids[3], decision: 'fail' }] }, recToken));
+  assert.strictEqual(r.passed, 3); assert.strictEqual(r.failed, 1); assert.strictEqual(r.next, 'İlkin söhbət');
+  const st = (id) => r.bundle.applications.find(a => a.id === id);
+  assert.strictEqual(st(ids[3]).stage, 'İmtina'); assert.strictEqual(st(ids[3]).rejectBy, 'Biz');
+  r = must(call('stageReview', { vacancyId: v3, stage: 'İlkin söhbət', rejectReason: 'Digər', items: [{ id: ids[0], decision: 'pass', note: 'motivasiyalı' }, { id: ids[1], decision: 'pass' }, { id: ids[2], decision: 'fail' }] }, recToken));
+  assert.strictEqual(r.bundle.applications.find(a => a.id === ids[0]).stage, 'Tapşırıq');
+  assert.strictEqual(r.bundle.applications.find(a => a.id === ids[0]).stageNote, 'motivasiyalı');
+  r = must(call('stageReview', { vacancyId: v3, stage: 'Tapşırıq', items: [{ id: ids[0], decision: 'pass', note: '9/10' }, { id: ids[1], decision: '', note: 'gözlənilir' }] }, recToken));
+  const a0 = r.bundle.applications.find(a => a.id === ids[0]), a1 = r.bundle.applications.find(a => a.id === ids[1]);
+  assert.strictEqual(a0.stage, 'Müsahibə'); assert.strictEqual(a0.taskResult, '9/10');
+  assert.strictEqual(a1.stage, 'Tapşırıq'); assert.strictEqual(a1.taskResult, 'gözlənilir'); assert.strictEqual(r.noted, 1);
+  r = must(call('stageReview', { vacancyId: v3, stage: 'Tapşırıq', items: [{ id: ids[0], decision: 'pass' }, { id: ids[1], decision: 'pass' }] }, recToken));
+  assert.strictEqual(r.passed, 1); assert.strictEqual(r.skipped.length, 1);
+  fails(call('stageReview', { vacancyId: v3, stage: 'Tapşırıq', items: [{ id: ids[1], decision: 'pass' }] }, rec3Token), /İcazə/);
+});
+ok('keçmiş vakansiyada açılışdan əvvəlki tarix qəbul olunmur', () => {
+  const vh = must(call('saveVacancy', { title: 'Köhnə vakansiya', company: 'BREEZE HOTEL MMC', openedAt: daysAgo(30), historical: true }, recToken)).id;
+  const c = must(call('saveCandidate', { fullName: 'Tarix Yoxlama', phone: '0509998877' }, recToken));
+  fails(call('addApplication', { vacancyId: vh, candidateId: c.id, date: daysAgo(60) }, recToken), /açılış tarixindən/);
+  must(call('addApplication', { vacancyId: vh, candidateId: c.id, date: daysAgo(20) }, recToken));
+});
+
 console.log('Təklif, işə qəbul, bağlanma');
 ok('təklif yalnız Final-dan sonra', () => {
   fails(call('updateApplication', { id: aId, stage: 'Təklif', fields: { offerDate: daysAgo(8), offerSalary: 1000 } }, recToken), /ardıcıl/);
-  step(aId, 'Tapşırıq', recToken); step(aId, 'Final', recToken);
+  step(aId, 'Final', recToken);
   fails(call('updateApplication', { id: aId, stage: 'Təklif' }, recToken), /Təklif tarixini/);
   step(aId, 'Təklif', recToken, { fields: { offerDate: daysAgo(8), offerSalary: 1000 } });
 });
@@ -222,7 +250,7 @@ ok('təklifdən imtina və gəlməmə', () => {
   const v2 = must(call('saveVacancy', { title: 'Mühasib', company: 'BREEZE HOTEL MMC', openedAt: daysAgo(40), deadline: daysAgo(2) }, recToken)).id;
   const c = must(call('saveCandidate', { fullName: 'Əhmədova Zümrüd', phone: '0701112233', source: 'Tövsiyə', vacancyId: v2 }, recToken));
   const a = c.bundle.applications.find(x => x.candidateId === c.id).id;
-  ['İlkin söhbət', 'Müsahibə', 'Tapşırıq', 'Final'].forEach(s => step(a, s, recToken));
+  ['İlkin söhbət', 'Tapşırıq', 'Müsahibə', 'Final'].forEach(s => step(a, s, recToken));
   step(a, 'Təklif', recToken, { fields: { offerDate: daysAgo(3), offerSalary: 1500 } });
   const b = step(a, 'İmtina', recToken, { fields: { rejectBy: 'Namizəd', rejectReason: 'Ə/H uyğun gəlmədi' } }).bundle;
   assert.strictEqual(b.applications.find(x => x.id === a).offerResponse, 'İmtina etdi');

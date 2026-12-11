@@ -9,8 +9,8 @@
  */
 
 var APP = {
-  SCHEMA_VERSION: 3,
-  BUILD: '2026-12-11.1',          // kod versiyası — API ünvanını brauzerdə açanda görünür
+  SCHEMA_VERSION: 4,
+  BUILD: '2026-12-11.2',          // kod versiyası — API ünvanını brauzerdə açanda görünür
   SESSION_HOURS: 12,            // "Məni xatırla" seçilməyəndə
   REMEMBER_DAYS: 30,            // "Məni xatırla" seçiləndə
   LOCK_AFTER: 5,
@@ -25,7 +25,7 @@ var SCHEMA = {
   Sessions: ['tokenHash', 'userId', 'expiresAt', 'createdAt', 'remember'],
   Vacancies: ['id', 'company', 'department', 'hiringManager', 'recruiterId', 'title', 'headcount', 'salaryMin', 'salaryMax', 'difficulty', 'priority', 'minScore', 'openedAt', 'deadline', 'status', 'pausedSince', 'pausedDays', 'closedAt', 'note', 'createdAt', 'createdBy', 'updatedAt', 'assistants', 'hasTask', 'applicantsTotal', 'historical'],
   Candidates: ['id', 'fullName', 'phone', 'email', 'cvUrl', 'source', 'sourceNote', 'salaryExpectation', 'note', 'createdAt', 'createdBy'],
-  Applications: ['id', 'vacancyId', 'candidateId', 'recruiterId', 'stage', 'stageChangedAt', 'stageHistory', 'rejectBy', 'rejectReason', 'offerDate', 'offerSalary', 'offerResponse', 'offerResponseDate', 'offerDeclineReason', 'hireDate', 'probationEnd', 'probationResult', 'probationNote', 'createdAt', 'updatedAt'],
+  Applications: ['id', 'vacancyId', 'candidateId', 'recruiterId', 'stage', 'stageChangedAt', 'stageHistory', 'rejectBy', 'rejectReason', 'offerDate', 'offerSalary', 'offerResponse', 'offerResponseDate', 'offerDeclineReason', 'hireDate', 'probationEnd', 'probationResult', 'probationNote', 'createdAt', 'updatedAt', 'taskResult', 'stageNote'],
   Interviews: ['id', 'applicationId', 'vacancyId', 'candidateId', 'recruiterId', 'type', 'format', 'date', 'startTime', 'endTime', 'participantsHR', 'participantsManagers', 'taskType', 'taskResult', 'attendance', 'absenceReason', 'comment', 'result', 'createdAt', 'resultEnteredAt', 'createdBy'],
   Scorecards: ['id', 'interviewId', 'evaluatorName', 'evaluatorRole', 'userId', 'token', 'status', 'scores', 'average', 'recommendation', 'comment', 'submittedAt', 'createdAt'],
   Satisfaction: ['id', 'vacancyId', 'recruiterId', 'managerName', 'token', 'status', 'score', 'comment', 'submittedAt', 'createdAt'],
@@ -35,7 +35,7 @@ var SCHEMA = {
 
 var ID_PREFIX = { Vacancies: 'V', Candidates: 'N', Applications: 'A', Interviews: 'M', Scorecards: 'Q', Satisfaction: 'R', Users: 'U' };
 
-var STAGES = ['Müraciət', 'İlkin söhbət', 'Müsahibə', 'Tapşırıq', 'Final', 'Təklif', 'İşə qəbul', 'İmtina'];
+var STAGES = ['Müraciət', 'İlkin söhbət', 'Tapşırıq', 'Müsahibə', 'Final', 'Təklif', 'İşə qəbul', 'İmtina'];
 var CLOSED_STAGES = ['İşə qəbul', 'İmtina'];
 var VACANCY_STATUSES = ['Açıq', 'Dayandırılıb', 'Bağlandı', 'Ləğv edildi'];
 var SUBMITTED = 'Təhvil verildi';
@@ -114,6 +114,7 @@ var WRITE_ACTIONS = {
   addApplication: addApplication_,
   updateApplication: updateApplication_,
   bulkUpdateApplications: bulkUpdateApplications_,
+  stageReview: stageReview_,
   bulkImportCandidates: bulkImportCandidates_,
   saveInterview: saveInterview_,
   deleteInterview: deleteInterview_,
@@ -620,6 +621,11 @@ function canEditInterview_(ctx, m) {
 function isHistorical_(v) { return !!v && v.historical === 'true'; }
 /** Keçmiş vakansiyalarda seçilmiş tarix (günün ortası, Bakı vaxtı) */
 function histIso_(day) { return day + 'T08:00:00.000Z'; }
+/** Keçmiş vakansiya üçün tarix yoxlaması: açılışdan əvvəl və gələcəkdə ola bilməz. */
+function checkHistDate_(v, day) {
+  if (day > todayStr_()) throw new Error('Gələcək tarix seçilə bilməz.');
+  if (isDate_(v.openedAt) && day < v.openedAt) throw new Error('Tarix (' + day.split('-').reverse().join('.') + ') vakansiyanın açılış tarixindən (' + v.openedAt.split('-').reverse().join('.') + ') əvvəl ola bilməz.');
+}
 function stagesFor_(v) { return STAGES.filter(function (s) { return s !== 'Tapşırıq' || !v || v.hasTask !== 'false'; }); }
 
 /* ======================= MƏLUMAT PAKETİ ======================= */
@@ -795,6 +801,7 @@ function addApplication_(ctx, d) {
   var t = T_('Applications');
   var exists = t.find(function (a) { return a.vacancyId === v.id && a.candidateId === c.id; });
   if (exists) throw new Error('Bu namizəd artıq bu vakansiyaya əlavə olunub (' + exists.id + ').');
+  if (isHistorical_(v) && isDate_(d.date)) checkHistDate_(v, d.date);
   var now = isHistorical_(v) && isDate_(d.date) ? histIso_(d.date) : nowIso_();
   var rec = {
     id: t.nextId(), vacancyId: v.id, candidateId: c.id, recruiterId: v.recruiterId, stage: 'Müraciət', stageChangedAt: now,
@@ -849,7 +856,7 @@ function applyAppUpdate_(ctx, d, s, quiet) {
     if (STAGES.indexOf(newStage) < 0) throw new Error('Mərhələ düzgün deyil.');
     moveKind = checkStageMove_(a, v, newStage, d);
   }
-  ['offerDate', 'offerSalary', 'offerResponse', 'offerResponseDate', 'offerDeclineReason', 'hireDate', 'probationEnd', 'probationResult', 'probationNote', 'rejectBy', 'rejectReason'].forEach(function (k) {
+  ['offerDate', 'offerSalary', 'offerResponse', 'offerResponseDate', 'offerDeclineReason', 'hireDate', 'probationEnd', 'probationResult', 'probationNote', 'rejectBy', 'rejectReason', 'taskResult', 'stageNote'].forEach(function (k) {
     if (f[k] !== undefined) patch[k] = f[k];
   });
   var target = newStage || a.stage;
@@ -882,7 +889,7 @@ function applyAppUpdate_(ctx, d, s, quiet) {
     var hist = parseList_(a.stageHistory);
     var now = nowIso_();
     if (isHistorical_(v) && isDate_(d.date)) {
-      if (d.date > todayStr_()) throw new Error('Gələcək tarix seçilə bilməz.');
+      checkHistDate_(v, d.date);
       now = histIso_(d.date);
     }
     hist.push({ stage: newStage, at: now, by: ctx.user.id, kind: moveKind });
@@ -934,6 +941,44 @@ function bulkUpdateApplications_(ctx, d) {
   return { bundle: bundle_(ctx), done: done, skipped: skipped };
 }
 
+/**
+ * Toplu mərhələ qərarı (Müraciət / İlkin söhbət / Tapşırıq): hər namizəd üçün "keçdi" və ya "keçmədi".
+ * keçdi → növbəti mərhələ; keçmədi → İmtina (şirkət); qərarsız → yalnız qeyd/nəticə yadda saxlanır.
+ */
+var REVIEW_STAGES = ['Müraciət', 'İlkin söhbət', 'Tapşırıq'];
+function stageReview_(ctx, d) {
+  var v = T_('Vacancies').get(d.vacancyId);
+  if (!v) throw new Error('Vakansiya tapılmadı.');
+  if (!isMember_(ctx, v)) throw new Error('İcazəniz yoxdur.');
+  if (REVIEW_STAGES.indexOf(d.stage) < 0) throw new Error('Bu mərhələ üçün toplu qərar mümkün deyil (müsahibə fərdi qiymətləndirilir).');
+  var items = Array.isArray(d.items) ? d.items.slice(0, 300) : [];
+  if (!items.some(function (it) { return it.decision === 'pass' || it.decision === 'fail' || String(it.note || '').trim(); })) throw new Error('Heç bir namizəd üçün qərar seçilməyib.');
+  if (items.some(function (it) { return it.decision === 'fail'; }) && !d.rejectReason) throw new Error('Keçməyənlər üçün imtina səbəbini seçin.');
+  var flow = stagesFor_(v).filter(function (x) { return x !== 'İmtina'; });
+  var nx = flow[flow.indexOf(d.stage) + 1];
+  var s = getSettings_();
+  var noteKey = d.stage === 'Tapşırıq' ? 'taskResult' : 'stageNote';
+  var passed = 0, failed = 0, noted = 0, skipped = [];
+  items.forEach(function (it) {
+    var a = T_('Applications').get(it.id);
+    if (!a || a.vacancyId !== v.id) { skipped.push({ id: it.id, reason: 'tapılmadı' }); return; }
+    if (a.stage !== d.stage) { skipped.push({ id: it.id, reason: 'artıq "' + a.stage + '" mərhələsindədir' }); return; }
+    var fields = {};
+    var note = String(it.note || '').trim().slice(0, 500);
+    if (note) fields[noteKey] = note;
+    var req = { id: a.id, date: d.date, fields: fields };
+    if (it.decision === 'pass') req.stage = nx;
+    else if (it.decision === 'fail') { req.stage = 'İmtina'; fields.rejectBy = 'Biz'; fields.rejectReason = d.rejectReason; }
+    else if (!note) return;
+    try {
+      applyAppUpdate_(ctx, req, s, true);
+      if (it.decision === 'pass') passed++; else if (it.decision === 'fail') failed++; else noted++;
+    } catch (e) { skipped.push({ id: it.id, reason: e.message }); }
+  });
+  audit_(ctx, 'Toplu mərhələ qərarı (' + d.stage + ')', 'Applications', '', 'keçdi: ' + passed + ', keçmədi: ' + failed);
+  return { bundle: bundle_(ctx), passed: passed, failed: failed, noted: noted, next: nx, skipped: skipped };
+}
+
 /** CV-lərdən toplu namizəd yaratma: hər biri vakansiyaya "Müraciət" kimi əlavə olunur. */
 function bulkImportCandidates_(ctx, d) {
   var v = T_('Vacancies').get(d.vacancyId);
@@ -942,6 +987,7 @@ function bulkImportCandidates_(ctx, d) {
   if (v.status !== 'Açıq' && !isHistorical_(v)) throw new Error('Yalnız açıq vakansiyaya namizəd əlavə etmək olar.');
   var items = Array.isArray(d.items) ? d.items.slice(0, 100) : [];
   var C = T_('Candidates'), A = T_('Applications');
+  if (isHistorical_(v) && isDate_(d.date)) checkHistDate_(v, d.date);
   var when = isHistorical_(v) && isDate_(d.date) ? histIso_(d.date) : nowIso_();
   var created = 0, linked = 0, already = 0, errors = [];
   var newCands = [], newApps = [];
