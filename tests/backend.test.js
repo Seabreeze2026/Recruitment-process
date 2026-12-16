@@ -501,4 +501,54 @@ ok('köhnə vərəqlərdən köçürmə', () => {
   assert.strictEqual(e2.sandbox.T_('Interviews').all().length, 2);
 });
 
+console.log('Sadə xətt: müsahibə mərhələni özü aparır, final və təklif toplu qərarla');
+ok('müsahibə namizədi Müsahibə → Final / İmtina mərhələsinə aparır', () => {
+  const vx = must(call('saveVacancy', { title: 'Mühasib (xətt)', company: 'BREEZE HOTEL MMC', openedAt: daysAgo(40), historical: true, headcount: 1 }, recToken)).id;
+  const mk = (n, p) => { const c = must(call('saveCandidate', { fullName: n, phone: p, vacancyId: vx, salaryExpectation: 1300 }, recToken)); return c.bundle.applications.find(x => x.candidateId === c.id).id; };
+  const a1 = mk('Birinci Namizəd', '0501230001'), a2 = mk('İkinci Namizəd', '0501230002'), a3 = mk('Üçüncü Namizəd', '0501230003'), a4 = mk('Dördüncü Namizəd', '0501230004');
+  const iv = (app, extra) => must(call('saveInterview', Object.assign({ applicationId: app, date: daysAgo(30), startTime: '10:00', endTime: '10:30', attendance: 'İştirak edib' }, extra), recToken));
+  fails(call('saveInterview', { applicationId: a1, date: daysAgo(50), startTime: '10:00' }, recToken), /açılış tarixindən/);
+  // planlaşdırılmış müsahibə → Müsahibə mərhələsi (aradakı mərhələlər atlanır)
+  let r = must(call('saveInterview', { applicationId: a1, date: daysAgo(30), startTime: '10:00' }, recToken));
+  assert.strictEqual(r.moved, 'Müsahibə');
+  assert.strictEqual(r.bundle.applications.find(a => a.id === a1).stage, 'Müsahibə');
+  // nəticə: bəyənildi → Final
+  r = must(call('saveInterview', { id: r.id, applicationId: a1, date: daysAgo(30), startTime: '10:00', endTime: '10:40', attendance: 'İştirak edib', result: 'Bəyənildi', nextStep: 'final' }, recToken));
+  assert.strictEqual(r.bundle.applications.find(a => a.id === a1).stage, 'Final');
+  assert.strictEqual(r.bundle.applications.find(a => a.id === a1).stageChangedAt.slice(0, 10), daysAgo(30));
+  // bəyənilmədi → İmtina (səbəb məcburi)
+  fails(call('saveInterview', { applicationId: a2, date: daysAgo(29), startTime: '11:00', endTime: '11:30', attendance: 'İştirak edib', result: 'Bəyənilmədi', nextStep: 'reject' }, recToken), /səbəbini/);
+  r = iv(a2, { result: 'Bəyənilmədi', nextStep: 'reject', rejectReason: 'Digər: rus dilini bilmir' });
+  const ap2 = r.bundle.applications.find(a => a.id === a2);
+  assert.strictEqual(ap2.stage, 'İmtina'); assert.strictEqual(ap2.rejectBy, 'Biz'); assert.strictEqual(ap2.rejectReason, 'Digər: rus dilini bilmir');
+  // gəlmədi → İmtina (namizəd: fikrini dəyişdi)
+  r = must(call('saveInterview', { applicationId: a3, date: daysAgo(29), startTime: '12:00', attendance: 'İştirak etməyib', absenceReason: 'Fikrini dəyişdi', nextStep: 'reject' }, recToken));
+  const ap3 = r.bundle.applications.find(a => a.id === a3);
+  assert.strictEqual(ap3.stage, 'İmtina'); assert.strictEqual(ap3.rejectBy, 'Namizəd'); assert.strictEqual(ap3.rejectReason, 'Fikrini dəyişdi');
+  // növbəti raund → Müsahibədə qalır, sonra Final
+  r = iv(a4, { result: 'Qənaətbəxş', nextStep: 'stay' });
+  assert.strictEqual(r.bundle.applications.find(a => a.id === a4).stage, 'Müsahibə');
+  r = iv(a4, { date: daysAgo(28), result: 'Bəyənildi', nextStep: 'final' });
+  assert.strictEqual(r.bundle.applications.find(a => a.id === a4).stage, 'Final');
+  // Final: biri seçildi, biri namizəd imtina etdi
+  r = must(call('stageReview', { vacancyId: vx, stage: 'Final', items: [{ id: a1, decision: 'pass', offerDate: daysAgo(25) }] }, recToken));
+  assert.strictEqual(r.passed, 0); assert.ok(/ə\/h/.test(r.skipped[0].reason));
+  r = must(call('stageReview', { vacancyId: vx, stage: 'Final', date: daysAgo(25), items: [{ id: a1, decision: 'pass', offerDate: daysAgo(25), offerSalary: 1300 }, { id: a4, decision: 'withdraw', reason: 'Başqa təklifi qəbul etdi' }] }, recToken));
+  assert.strictEqual(r.passed, 1); assert.strictEqual(r.failed, 1);
+  assert.strictEqual(r.bundle.applications.find(a => a.id === a1).stage, 'Təklif');
+  assert.strictEqual(r.bundle.applications.find(a => a.id === a4).rejectBy, 'Namizəd');
+  // Təklif: işə başlama tarixi təklifdən əvvəl ola bilməz
+  r = must(call('stageReview', { vacancyId: vx, stage: 'Təklif', date: daysAgo(20), items: [{ id: a1, decision: 'pass', hireDate: daysAgo(26) }] }, recToken));
+  assert.strictEqual(r.passed, 0); assert.ok(/təklif tarixindən/.test(r.skipped[0].reason));
+  r = must(call('stageReview', { vacancyId: vx, stage: 'Təklif', date: daysAgo(20), items: [{ id: a1, decision: 'pass', hireDate: daysAgo(18) }] }, recToken));
+  const ap1 = r.bundle.applications.find(a => a.id === a1);
+  assert.strictEqual(ap1.stage, 'İşə qəbul'); assert.strictEqual(ap1.hireDate, daysAgo(18)); assert.strictEqual(ap1.offerResponse, 'Qəbul etdi');
+  assert.strictEqual(r.vacancyFilled, true);
+  // müsahibə namizəd Final-dan sonra redaktə olunanda mərhələ geri getmir
+  const m1 = r.bundle.interviews.find(m => m.applicationId === a1);
+  r = must(call('saveInterview', { id: m1.id, applicationId: a1, date: m1.date, startTime: m1.startTime, endTime: m1.endTime, attendance: 'İştirak edib', result: 'Bəyənilmədi', nextStep: 'reject', rejectReason: 'Müsahibədən keçmədi' }, recToken));
+  assert.strictEqual(r.moved, ''); assert.strictEqual(r.bundle.applications.find(a => a.id === a1).stage, 'İşə qəbul');
+});
+
+
 console.log(`\n${passed} test keçdi${process.exitCode ? ', xətalar var' : ', hamısı uğurlu'}.`);

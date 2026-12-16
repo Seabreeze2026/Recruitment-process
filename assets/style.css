@@ -423,3 +423,19 @@ input.bad { border-color: var(--bad) !important; box-shadow: 0 0 0 3px rgba(196,
 .rv-pick label.rv-fail:has(input:checked) { border-color: var(--bad); color: var(--bad); background: #fdecea; }
 .rv-tbl input[data-note] { width: 100%; min-width: 160px; }
 .rv-tbl thead th { position: sticky; top: 0; background: #fff; z-index: 1; }
+
+.rv-pick label.rv-wd:has(input:checked) { border-color: #d98a1c; color: #b36b00; background: #fff3df; }
+.rv-extra .f { margin: 0; }
+.rv-extra .f > span { font-size: 11.5px; }
+.rv-inline { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.rv-extra [data-for-d] { min-width: 240px; }
+input.other-txt { margin-top: 6px; }
+
+.kc-act { display: flex; gap: 6px; margin-top: 8px; }
+.kc-act button { border: 1px solid var(--line); background: #fff; border-radius: 8px; font: inherit; font-size: 12px; font-weight: 650; padding: 4px 8px; cursor: pointer; }
+.kc-act .kc-ok { color: var(--good); flex: 1; text-align: left; }
+.kc-act .kc-ok:hover { background: #e8f6ed; border-color: var(--good); }
+.kc-act .kc-no { color: var(--bad); }
+.kc-act .kc-no:hover { background: #fdecea; border-color: var(--bad); }
+.filters .dp-wrap { width: 150px; flex: 0 0 150px; }
+.filters .dp-wrap input.date-dmy { width: 100%; min-width: 0; }

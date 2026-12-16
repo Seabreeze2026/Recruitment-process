@@ -10,7 +10,7 @@
 
 var APP = {
   SCHEMA_VERSION: 4,
-  BUILD: '2026-12-11.2',          // kod versiyası — API ünvanını brauzerdə açanda görünür
+  BUILD: '2026-12-16.1',          // kod versiyası — API ünvanını brauzerdə açanda görünür
   SESSION_HOURS: 12,            // "Məni xatırla" seçilməyəndə
   REMEMBER_DAYS: 30,            // "Məni xatırla" seçiləndə
   LOCK_AFTER: 5,
@@ -52,7 +52,7 @@ function defaultSettings_() {
     sources: ['Şəxsi müraciət', 'Tövsiyə', 'LinkedIn', 'Jobsearch', 'Daxili müraciət', 'HeadHunt', 'Digər'],
     interviewResults: ['Bəyənildi', 'Qənaətbəxş', 'Bəyənilmədi'],
     absenceReasons: ['Xəbərdarlıq etmədən gəlmədi', 'Başqa iş tapdı', 'Vaxt uyğun gəlmədi', 'Fikrini dəyişdi', 'Digər'],
-    rejectReasonsUs: ['Peşəkar bilik kifayət deyil', 'Təcrübə kifayət deyil', 'Ə/H gözləntisi yüksəkdir', 'Ünsiyyət / motivasiya zəifdir', 'Müsahibəyə gəlmədi', 'Digər'],
+    rejectReasonsUs: ['Peşəkar bilik kifayət deyil', 'Təcrübə kifayət deyil', 'Ə/H gözləntisi yüksəkdir', 'Ünsiyyət / motivasiya zəifdir', 'Müsahibədən keçmədi', 'Daha uyğun namizəd seçildi', 'Müsahibəyə gəlmədi', 'Digər'],
     rejectReasonsCandidate: ['Ə/H uyğun gəlmədi', 'Başqa təklifi qəbul etdi', 'İş qrafiki / şərait uyğun gəlmədi', 'Məkan uzaqdır', 'Əlaqə saxlamadı', 'Digər'],
     criteria: ['Peşəkar bilik', 'Təcrübə', 'Ünsiyyət bacarığı', 'Motivasiya', 'Komanda və mədəniyyət uyğunluğu'],
     scale: { '1': 'Tələbə cavab vermir', '2': 'Qismən cavab verir', '3': 'Tələbə cavab verir', '4': 'Tələbdən yüksəkdir', '5': 'Mükəmməldir' },
@@ -621,6 +621,7 @@ function canEditInterview_(ctx, m) {
 function isHistorical_(v) { return !!v && v.historical === 'true'; }
 /** Keçmiş vakansiyalarda seçilmiş tarix (günün ortası, Bakı vaxtı) */
 function histIso_(day) { return day + 'T08:00:00.000Z'; }
+function dmy_(day) { return String(day || '').split('-').reverse().join('.'); }
 /** Keçmiş vakansiya üçün tarix yoxlaması: açılışdan əvvəl və gələcəkdə ola bilməz. */
 function checkHistDate_(v, day) {
   if (day > todayStr_()) throw new Error('Gələcək tarix seçilə bilməz.');
@@ -826,7 +827,7 @@ function checkStageMove_(a, v, newStage, d) {
   if (ni < 0) throw new Error('Bu vakansiyada "' + newStage + '" mərhələsi yoxdur.');
   if (ci < 0) return 'forward';
   if (ni === ci + 1) return 'forward';
-  if (ni > ci && isHistorical_(v)) return 'forward'; // keçmiş vakansiyada mərhələ atlamaq olar
+  if (ni > ci && (isHistorical_(v) || d.auto)) return 'forward'; // keçmiş vakansiyada və müsahibədən avtomatik keçiddə mərhələ atlamaq olar
   if (ni < ci) {
     if (!d.back) throw new Error('Namizədi geri qaytarmaq üçün təsdiq lazımdır.');
     return 'back';
@@ -883,6 +884,9 @@ function applyAppUpdate_(ctx, d, s, quiet) {
       if (!isDate_(merged.offerResponseDate)) patch.offerResponseDate = isHistorical_(v) && isDate_(d.date) ? d.date : todayStr_();
     }
   }
+  if (isDate_(merged.offerDate) && isDate_(v.openedAt) && merged.offerDate < v.openedAt) throw new Error('Təklif tarixi vakansiyanın açılış tarixindən əvvəl ola bilməz.');
+  if (isDate_(merged.offerDate) && isDate_(merged.hireDate) && merged.hireDate < merged.offerDate) throw new Error('İşə başlama tarixi (' + dmy_(merged.hireDate) + ') təklif tarixindən (' + dmy_(merged.offerDate) + ') əvvəl ola bilməz.');
+  if (isDate_(merged.offerDate) && isDate_(merged.offerResponseDate) && merged.offerResponseDate < merged.offerDate) throw new Error('Təklifə cavab tarixi təklif tarixindən əvvəl ola bilməz.');
   if (merged.probationResult && ['Keçdi', 'Keçmədi', ''].indexOf(merged.probationResult) < 0) throw new Error('Sınaq nəticəsi düzgün deyil.');
 
   if (newStage) {
@@ -945,15 +949,15 @@ function bulkUpdateApplications_(ctx, d) {
  * Toplu mərhələ qərarı (Müraciət / İlkin söhbət / Tapşırıq): hər namizəd üçün "keçdi" və ya "keçmədi".
  * keçdi → növbəti mərhələ; keçmədi → İmtina (şirkət); qərarsız → yalnız qeyd/nəticə yadda saxlanır.
  */
-var REVIEW_STAGES = ['Müraciət', 'İlkin söhbət', 'Tapşırıq'];
+var REVIEW_STAGES = ['Müraciət', 'İlkin söhbət', 'Tapşırıq', 'Final', 'Təklif'];
 function stageReview_(ctx, d) {
   var v = T_('Vacancies').get(d.vacancyId);
   if (!v) throw new Error('Vakansiya tapılmadı.');
   if (!isMember_(ctx, v)) throw new Error('İcazəniz yoxdur.');
   if (REVIEW_STAGES.indexOf(d.stage) < 0) throw new Error('Bu mərhələ üçün toplu qərar mümkün deyil (müsahibə fərdi qiymətləndirilir).');
   var items = Array.isArray(d.items) ? d.items.slice(0, 300) : [];
-  if (!items.some(function (it) { return it.decision === 'pass' || it.decision === 'fail' || String(it.note || '').trim(); })) throw new Error('Heç bir namizəd üçün qərar seçilməyib.');
-  if (items.some(function (it) { return it.decision === 'fail'; }) && !d.rejectReason) throw new Error('Keçməyənlər üçün imtina səbəbini seçin.');
+  if (!items.some(function (it) { return it.decision === 'pass' || it.decision === 'fail' || it.decision === 'withdraw' || String(it.note || '').trim(); })) throw new Error('Heç bir namizəd üçün qərar seçilməyib.');
+  if (items.some(function (it) { return (it.decision === 'fail' || it.decision === 'withdraw') && !it.reason; }) && !d.rejectReason) throw new Error('Keçməyənlər üçün imtina səbəbini seçin.');
   var flow = stagesFor_(v).filter(function (x) { return x !== 'İmtina'; });
   var nx = flow[flow.indexOf(d.stage) + 1];
   var s = getSettings_();
@@ -967,16 +971,31 @@ function stageReview_(ctx, d) {
     var note = String(it.note || '').trim().slice(0, 500);
     if (note) fields[noteKey] = note;
     var req = { id: a.id, date: d.date, fields: fields };
-    if (it.decision === 'pass') req.stage = nx;
-    else if (it.decision === 'fail') { req.stage = 'İmtina'; fields.rejectBy = 'Biz'; fields.rejectReason = d.rejectReason; }
+    if (it.decision === 'pass') {
+      req.stage = nx;
+      if (nx === 'Təklif') {
+        fields.offerDate = it.offerDate; fields.offerSalary = it.offerSalary; fields.offerResponse = PENDING;
+        if (isDate_(it.offerDate)) req.date = it.offerDate;
+      }
+      if (nx === 'İşə qəbul') {
+        fields.hireDate = it.hireDate; fields.offerResponse = 'Qəbul etdi';
+        fields.offerResponseDate = isDate_(it.offerResponseDate) ? it.offerResponseDate : (isDate_(it.hireDate) && it.hireDate <= todayStr_() ? it.hireDate : todayStr_());
+        req.date = fields.offerResponseDate;
+      }
+    }
+    else if (it.decision === 'fail') { req.stage = 'İmtina'; fields.rejectBy = 'Biz'; fields.rejectReason = it.reason || d.rejectReason; }
+    else if (it.decision === 'withdraw') { req.stage = 'İmtina'; fields.rejectBy = 'Namizəd'; fields.rejectReason = it.reason || d.rejectReason; }
     else if (!note) return;
+    if (isDate_(it.date)) req.date = it.date;
     try {
       applyAppUpdate_(ctx, req, s, true);
-      if (it.decision === 'pass') passed++; else if (it.decision === 'fail') failed++; else noted++;
+      if (it.decision === 'pass') passed++; else if (it.decision === 'fail' || it.decision === 'withdraw') failed++; else noted++;
     } catch (e) { skipped.push({ id: it.id, reason: e.message }); }
   });
   audit_(ctx, 'Toplu mərhələ qərarı (' + d.stage + ')', 'Applications', '', 'keçdi: ' + passed + ', keçmədi: ' + failed);
-  return { bundle: bundle_(ctx), passed: passed, failed: failed, noted: noted, next: nx, skipped: skipped };
+  var hiredN = T_('Applications').filter(function (x) { return x.vacancyId === v.id && x.stage === 'İşə qəbul'; }).length;
+  var filled = nx === 'İşə qəbul' && passed > 0 && v.status === 'Açıq' && hiredN >= (parseInt(v.headcount, 10) || 1) && canManageVacancy_(ctx, v);
+  return { bundle: bundle_(ctx), passed: passed, failed: failed, noted: noted, next: nx, skipped: skipped, vacancyFilled: filled };
 }
 
 /** CV-lərdən toplu namizəd yaratma: hər biri vakansiyaya "Müraciət" kimi əlavə olunur. */
@@ -1101,11 +1120,15 @@ function saveInterview_(ctx, d) {
   if (attended && !d.endTime) throw new Error('Namizəd iştirak edibsə, bitmə saatını daxil edin.');
   if (attended && !d.result) throw new Error('Namizəd iştirak edibsə, nəticəni seçin.');
   if (d.date > todayStr_() && d.attendance) throw new Error('Gələcək tarixli müsahibə üçün iştirak statusu qeyd oluna bilməz.');
+  if (v && isDate_(v.openedAt) && d.date < v.openedAt && (!old || old.date !== d.date)) throw new Error('Müsahibə tarixi (' + dmy_(d.date) + ') vakansiyanın açılış tarixindən (' + dmy_(v.openedAt) + ') əvvəl ola bilməz.');
+  var nextStep = ['final', 'reject', 'stay'].indexOf(d.nextStep) >= 0 ? d.nextStep : '';
+  if (a && nextStep === 'reject' && attended && !d.rejectReason) throw new Error('Namizədin niyə keçmədiyini (imtina səbəbini) seçin.');
   var rec = {
     applicationId: a ? a.id : '', vacancyId: v ? v.id : '', candidateId: candidateId, recruiterId: conductor,
     type: d.type || '', format: d.format || '', date: d.date, startTime: d.startTime, endTime: absent ? '' : (d.endTime || ''),
     participantsHR: d.participantsHR || '', participantsManagers: d.participantsManagers || '',
-    taskType: d.taskType || '', taskResult: d.taskResult || '',
+    taskType: d.taskType !== undefined ? (d.taskType || '') : (old ? old.taskType || '' : ''),
+    taskResult: d.taskResult !== undefined ? (d.taskResult || '') : (old ? old.taskResult || '' : ''),
     attendance: d.attendance || '', absenceReason: absent ? d.absenceReason : '',
     comment: absent ? '' : (d.comment || ''), result: attended ? (d.result || '') : ''
   };
@@ -1136,7 +1159,44 @@ function saveInterview_(ctx, d) {
     T_('Candidates').update(candidateId, cu);
     audit_(ctx, 'Namizəd məlumatı (müsahibədən)', 'Candidates', candidateId, Object.keys(cu).join(', '));
   }
-  return { bundle: bundle_(ctx), id: id };
+  var moved = a ? interviewMoveApp_(ctx, a, v, rec, nextStep, d) : '';
+  return { bundle: bundle_(ctx), id: id, moved: moved };
+}
+
+/**
+ * Müsahibə namizədi mərhələ üzrə özü irəli aparır:
+ *  - müsahibə yazılan kimi namizəd (əvvəlki mərhələdədirsə) "Müsahibə" mərhələsinə keçir;
+ *  - qərar: final → "Final", reject → "İmtina", stay → müsahibə mərhələsində qalır (növbəti raund).
+ * Namizəd artıq Final və ya sonrakı mərhələdədirsə, heç nə dəyişmir.
+ */
+function interviewMoveApp_(ctx, a, v, rec, nextStep, d) {
+  var flow = stagesFor_(v).filter(function (x) { return x !== 'İmtina'; });
+  var ci = flow.indexOf(a.stage), mi = flow.indexOf('Müsahibə');
+  if (ci < 0 || mi < 0 || ci > mi) return '';
+  var s = getSettings_();
+  var day = rec.date <= todayStr_() ? rec.date : todayStr_();
+  var moved = [];
+  if (ci < mi) {
+    applyAppUpdate_(ctx, { id: a.id, stage: 'Müsahibə', auto: true, date: day }, s, true);
+    moved.push('Müsahibə');
+  }
+  if (!rec.attendance || !nextStep || nextStep === 'stay') return moved.join(' → ');
+  if (nextStep === 'final') {
+    applyAppUpdate_(ctx, { id: a.id, stage: 'Final', date: day }, s, true);
+    moved.push('Final');
+  } else if (nextStep === 'reject') {
+    var by = 'Biz', reason = d.rejectReason;
+    if (rec.attendance === 'İştirak etməyib') {
+      var cand = rec.absenceReason !== 'Xəbərdarlıq etmədən gəlmədi';
+      by = cand ? 'Namizəd' : 'Biz';
+      reason = cand ? rec.absenceReason : 'Müsahibəyə gəlmədi';
+    }
+    applyAppUpdate_(ctx, { id: a.id, stage: 'İmtina', date: day, fields: { rejectBy: by, rejectReason: reason } }, s, true);
+    moved.push('İmtina');
+  }
+  var c = T_('Candidates').get(a.candidateId);
+  audit_(ctx, 'Müsahibədən mərhələ: ' + a.stage + ' → ' + moved.join(' → '), 'Applications', a.id, c ? c.fullName : '');
+  return moved.join(' → ');
 }
 
 function deleteInterview_(ctx, d) {

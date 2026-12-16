@@ -16,6 +16,8 @@ with sync_playwright() as pw:
     f = top(p)
     assert f.locator("input[type=date]").count() == 0 and f.locator("input[type=time]").count() == 0
     # namizəd seç → mənbə və ə/h avtomatik dolsun
+    f.locator("#vacSel").select_option(label="Call-operatoru — NARDARAN INVEST MMC")
+    assert all("—" in o and "Call" not in o for o in f.locator("#appSel option").all_inner_texts()[1:]), "yalnız bu vakansiyanın namizədləri"
     f.locator("#appSel").select_option(index=1)
     print("Mənbə:", f.locator("#cSrc").input_value(), "| Ə/H:", f.locator("#cSal").input_value())
     # tarix: rəqəmlə yaz → avtomatik nöqtə

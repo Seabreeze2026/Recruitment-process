@@ -32,7 +32,7 @@ with sync_playwright() as pw:
     f = top(p)
     f.locator("button[data-rstage='İlkin söhbət']").click(); p.wait_for_timeout(300)
     f = top(p)
-    n = f.locator("tr[data-id]").count(); assert n == 4, n
+    n = f.locator("tr[data-id]").count(); assert n == 3, n
     f.locator("tr[data-id]").nth(0).locator("input[value=pass]").check()
     f.locator("tr[data-id]").nth(0).locator("[data-note]").fill("Yaxşı təəssürat")
     f.locator("tr[data-id]").nth(1).locator("input[value=pass]").check()

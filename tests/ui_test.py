@@ -155,6 +155,7 @@ def run(page, br):
 
     # imtina pəncərəsi (radio siyahı)
     page.reload(); page.wait_for_selector(".board")
+    page.select_option("select[data-filter='board.vac']", label="Satış meneceri — CROCUS FITNESS MMC"); page.wait_for_selector(".kcard:has-text('Nəbiyev Kamran')")
     page.drag_and_drop(".kcard:has-text('Nəbiyev Kamran')", ".col[data-stage='İmtina']")
     page.wait_for_selector(".modal .radio-list")
     top(page).locator("label:has-text('namizəd özü')").click()
