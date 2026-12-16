@@ -358,7 +358,9 @@ ok('toplu "növbəti mərhələ": Final → Təklif hər namizəd üçün maaş 
 });
 ok('keçmiş vakansiyada təklif/işə qəbul köhnə tarixlə, bağlanma tarixi seçilir', () => {
   const id = bulkApps[15].id;
-  must(call('updateApplication', { id, stage: 'Təklif', fields: { offerDate: daysAgo(12), offerSalary: 900 }, date: daysAgo(12) }, recToken));
+  // plan (1 nəfər) artıq dolub və qalanlar avtomatik imtina olunub — bu namizədi bərpa edirik
+  assert.strictEqual(must(call('loadAll', {}, recToken)).applications.find(a => a.id === id).rejectReason, 'Daha uyğun namizəd seçildi');
+  must(call('updateApplication', { id, stage: 'Təklif', reopen: true, fields: { offerDate: daysAgo(12), offerSalary: 900 }, date: daysAgo(12) }, recToken));
   must(call('updateApplication', { id, stage: 'İşə qəbul', fields: { offerResponseDate: daysAgo(11), hireDate: daysAgo(10) }, date: daysAgo(11) }, recToken));
   fails(call('setVacancyStatus', { id: hv, status: 'Bağlandı', date: sandbox.addDays_(today, 3) }, recToken), /Gələcək/);
   const b = must(call('setVacancyStatus', { id: hv, status: 'Bağlandı', date: daysAgo(10) }, recToken)).bundle;
@@ -550,5 +552,27 @@ ok('müsahibə namizədi Müsahibə → Final / İmtina mərhələsinə aparır'
   assert.strictEqual(r.moved, ''); assert.strictEqual(r.bundle.applications.find(a => a.id === a1).stage, 'İşə qəbul');
 });
 
+
+
+console.log('Vakansiya dolanda qalan namizədlər avtomatik imtina olunur');
+ok('plan dolanda Müsahibə/Final mərhələsindəkilər imtina, erkən mərhələdəkilər qalır', () => {
+  const vy = must(call('saveVacancy', { title: 'Kassir (plan 2)', company: 'BREEZE HOTEL MMC', openedAt: daysAgo(20), headcount: 2, hasTask: false }, recToken)).id;
+  const mk = (n, p) => { const c = must(call('saveCandidate', { fullName: n, phone: p, vacancyId: vy }, recToken)); return c.bundle.applications.find(x => x.candidateId === c.id).id; };
+  const ids = ['Kassir Bir', 'Kassir İki', 'Kassir Üç', 'Kassir Dörd', 'Kassir Beş'].map((n, i) => mk(n, '0507770' + (100 + i)));
+  const fin = (id, d) => must(call('saveInterview', { applicationId: id, date: daysAgo(d), startTime: '10:00', endTime: '10:30', attendance: 'İştirak edib', result: 'Bəyənildi', nextStep: 'final' }, recToken));
+  fin(ids[0], 10); fin(ids[1], 10); fin(ids[2], 9);
+  must(call('saveInterview', { applicationId: ids[3], date: daysAgo(8), startTime: '11:00' }, recToken)); // Müsahibə mərhələsi
+  // ids[4] Müraciət-də qalır
+  let r = must(call('stageReview', { vacancyId: vy, stage: 'Final', items: [{ id: ids[0], decision: 'pass', offerDate: daysAgo(5), offerSalary: 800 }, { id: ids[1], decision: 'pass', offerDate: daysAgo(5), offerSalary: 800 }] }, recToken));
+  r = must(call('updateApplication', { id: ids[0], stage: 'İşə qəbul', fields: { hireDate: daysAgo(2) } }, recToken));
+  assert.strictEqual(r.autoRejected, 0); // plan hələ dolmayıb (1/2)
+  r = must(call('stageReview', { vacancyId: vy, stage: 'Təklif', items: [{ id: ids[1], decision: 'pass', hireDate: daysAgo(1) }] }, recToken));
+  assert.strictEqual(r.autoRejected, 2);
+  const st = (id) => r.bundle.applications.find(a => a.id === id);
+  assert.strictEqual(st(ids[2]).stage, 'İmtina'); assert.strictEqual(st(ids[2]).rejectReason, 'Daha uyğun namizəd seçildi');
+  assert.strictEqual(st(ids[3]).stage, 'İmtina');
+  assert.strictEqual(st(ids[4]).stage, 'Müraciət');
+  assert.strictEqual(st(ids[0]).stage, 'İşə qəbul'); assert.strictEqual(st(ids[1]).stage, 'İşə qəbul');
+});
 
 console.log(`\n${passed} test keçdi${process.exitCode ? ', xətalar var' : ', hamısı uğurlu'}.`);

@@ -439,3 +439,16 @@ input.other-txt { margin-top: 6px; }
 .kc-act .kc-no:hover { background: #fdecea; border-color: var(--bad); }
 .filters .dp-wrap { width: 150px; flex: 0 0 150px; }
 .filters .dp-wrap input.date-dmy { width: 100%; min-width: 0; }
+
+/* Lövhə: üfüqi sürüşmə zolağı yuxarıda; sütunlar öz daxilində şaquli sürüşür */
+.board-top { overflow-x: auto; overflow-y: hidden; height: 16px; margin-bottom: 6px; }
+.board-top > div { height: 1px; }
+.board { max-height: calc(100vh - 240px); align-items: start; }
+.board .col { max-height: calc(100vh - 260px); overflow-y: auto; }
+.board .col-head { position: sticky; top: -8px; background: #e9f0f4; z-index: 2; margin: -8px -8px 0; padding: 14px 16px 10px; border-radius: 14px 14px 0 0; }
+.board-top, .board { scrollbar-width: auto; scrollbar-color: #9fb3c2 #e3ebf0; }
+.board-top::-webkit-scrollbar, .board::-webkit-scrollbar { height: 12px; }
+.board-top::-webkit-scrollbar-track, .board::-webkit-scrollbar-track { background: #e3ebf0; border-radius: 8px; }
+.board-top::-webkit-scrollbar-thumb, .board::-webkit-scrollbar-thumb { background: #9fb3c2; border-radius: 8px; border: 2px solid #e3ebf0; }
+.board-top::-webkit-scrollbar-thumb:hover, .board::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+.board-top { height: 14px; }

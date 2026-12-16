@@ -10,7 +10,7 @@
 
 var APP = {
   SCHEMA_VERSION: 4,
-  BUILD: '2026-12-16.1',          // kod versiyası — API ünvanını brauzerdə açanda görünür
+  BUILD: '2026-12-16.2',          // kod versiyası — API ünvanını brauzerdə açanda görünür
   SESSION_HOURS: 12,            // "Məni xatırla" seçilməyəndə
   REMEMBER_DAYS: 30,            // "Məni xatırla" seçiləndə
   LOCK_AFTER: 5,
@@ -130,6 +130,7 @@ var WRITE_ACTIONS = {
 };
 
 function route_(req) {
+  AUTO_REJ_ = 0;
   var action = String(req.action || '');
   var data = req.data || {};
   if (PUBLIC_ACTIONS[action]) {
@@ -840,7 +841,30 @@ function updateApplication_(ctx, d) {
   var v = r.v;
   var hired = T_('Applications').filter(function (x) { return x.vacancyId === v.id && x.stage === 'İşə qəbul'; }).length;
   var filled = r.newStage === 'İşə qəbul' && v.status === 'Açıq' && hired >= (parseInt(v.headcount, 10) || 1);
-  return { bundle: bundle_(ctx), vacancyFilled: filled && canManageVacancy_(ctx, v), vacancyId: v.id };
+  return { bundle: bundle_(ctx), vacancyFilled: filled && canManageVacancy_(ctx, v), vacancyId: v.id, autoRejected: AUTO_REJ_ };
+}
+
+/**
+ * Vakansiyanın planlaşdırılan sayı dolanda (işə qəbul = plan), müsahibə və Final mərhələsində qalan
+ * digər namizədlər avtomatik imtina kimi qeyd olunur: "Daha uyğun namizəd seçildi".
+ */
+var AUTO_REJ_ = 0;
+function autoRejectOthers_(ctx, v, hiredAppId, at) {
+  var t = T_('Applications');
+  var all = t.filter(function (x) { return x.vacancyId === v.id; });
+  var hired = all.filter(function (x) { return x.stage === 'İşə qəbul' || x.id === hiredAppId; }).length;
+  if (hired < (parseInt(v.headcount, 10) || 1)) return 0;
+  var n = 0;
+  all.forEach(function (x) {
+    if (x.id === hiredAppId || ['Müsahibə', 'Final'].indexOf(x.stage) < 0) return;
+    var hist = parseList_(x.stageHistory);
+    hist.push({ stage: 'İmtina', at: at, by: ctx.user.id, kind: 'reject', auto: true });
+    t.update(x.id, { stage: 'İmtina', stageChangedAt: at, stageHistory: JSON.stringify(hist), rejectBy: 'Biz', rejectReason: 'Daha uyğun namizəd seçildi', updatedAt: nowIso_() });
+    n++;
+  });
+  if (n) audit_(ctx, 'Vakansiya doldu — ' + n + ' namizəd avtomatik imtina', 'Vacancies', v.id, v.title);
+  AUTO_REJ_ += n;
+  return n;
 }
 
 function applyAppUpdate_(ctx, d, s, quiet) {
@@ -901,6 +925,7 @@ function applyAppUpdate_(ctx, d, s, quiet) {
     if (a.stage === 'İmtina') { patch.rejectBy = ''; patch.rejectReason = ''; }
   }
   t.update(a.id, patch);
+  if (newStage === 'İşə qəbul') autoRejectOthers_(ctx, v, a.id, patch.stageChangedAt);
   var c = T_('Candidates').get(a.candidateId);
   var label = newStage ? ((moveKind === 'back' ? 'Geri qaytarıldı: ' : moveKind === 'reopen' ? 'Proses bərpa edildi: ' : 'Mərhələ: ') + a.stage + ' → ' + newStage) : 'Müraciət yeniləndi';
   if (!quiet) audit_(ctx, label, 'Applications', a.id, c ? c.fullName : '');
@@ -942,7 +967,7 @@ function bulkUpdateApplications_(ctx, d) {
     catch (e) { skipped.push({ id: id, reason: e.message }); }
   });
   audit_(ctx, 'Toplu mərhələ dəyişmə (' + (d.mode === 'reject' ? 'İmtina' : d.mode === 'next' ? 'növbəti mərhələ' : d.stage) + ')', 'Applications', '', done + ' namizəd');
-  return { bundle: bundle_(ctx), done: done, skipped: skipped };
+  return { bundle: bundle_(ctx), done: done, skipped: skipped, autoRejected: AUTO_REJ_ };
 }
 
 /**
@@ -995,7 +1020,7 @@ function stageReview_(ctx, d) {
   audit_(ctx, 'Toplu mərhələ qərarı (' + d.stage + ')', 'Applications', '', 'keçdi: ' + passed + ', keçmədi: ' + failed);
   var hiredN = T_('Applications').filter(function (x) { return x.vacancyId === v.id && x.stage === 'İşə qəbul'; }).length;
   var filled = nx === 'İşə qəbul' && passed > 0 && v.status === 'Açıq' && hiredN >= (parseInt(v.headcount, 10) || 1) && canManageVacancy_(ctx, v);
-  return { bundle: bundle_(ctx), passed: passed, failed: failed, noted: noted, next: nx, skipped: skipped, vacancyFilled: filled };
+  return { bundle: bundle_(ctx), passed: passed, failed: failed, noted: noted, next: nx, skipped: skipped, vacancyFilled: filled, autoRejected: AUTO_REJ_ };
 }
 
 /** CV-lərdən toplu namizəd yaratma: hər biri vakansiyaya "Müraciət" kimi əlavə olunur. */

@@ -184,6 +184,7 @@
       if (res && res.bundle) applyBundle(res.bundle);
       else if (res && res.vacancies) applyBundle(res);
       if (okMsg) toast(okMsg);
+      if (res && res.autoRejected) setTimeout(() => toast(`Vakansiyanın planı doldu: müsahibə/Final mərhələsində qalan ${res.autoRejected} namizəd avtomatik "imtina" kimi qeyd olundu (səbəb: daha uyğun namizəd seçildi).`), 200);
       render();
       return res;
     } catch (e) { if (e.auth) logout(true); throw e; }
@@ -808,8 +809,10 @@
       if (f.status !== 'Aktiv' && f.status !== 'Hamısı' && v.status !== f.status) return false;
       if (f.company && v.company !== f.company) return false;
       if (f.rec && !teamIds(v).includes(f.rec)) return false;
-      if (f.role === 'main' && v.recruiterId !== uid) return false;
-      if (f.role === 'assist' && !assistantsOf(v).includes(uid)) return false;
+      if (f.rec && f.role === 'main' && v.recruiterId !== f.rec) return false;
+      if (f.rec && f.role === 'assist' && !assistantsOf(v).includes(f.rec)) return false;
+      if (!f.rec && f.role === 'main' && v.recruiterId !== uid) return false;
+      if (!f.rec && f.role === 'assist' && !assistantsOf(v).includes(uid)) return false;
       if (q && !(`${v.id} ${v.title} ${v.company} ${v.department} ${v.hiringManager}`.toLowerCase().includes(q))) return false;
       return true;
     }), v => v.openedAt, true);
@@ -819,11 +822,12 @@
     const list = filteredVacancies();
     return topbar('Vakansiyalar', `${list.length} vakansiya`) + `
       <div class="page-head"><div></div><div class="actions"><button class="btn" data-act="exportVacancies">Excel-ə ixrac</button><button class="btn btn-primary" data-act="newVacancy">+ Yeni vakansiya</button></div></div>
+      ${isAdmin() ? `<div class="seg" style="margin-bottom:12px;flex-wrap:wrap"><button class="${!f.rec ? 'active' : ''}" data-act="vacRec" data-id="">Hamısı</button>${recruiters().map(u => `<button class="${f.rec === u.id ? 'active' : ''}" data-act="vacRec" data-id="${u.id}">${esc(shortName(u.fullName).split(' ')[0])} <span class="muted small">(${S.data.vacancies.filter(v => teamIds(v).includes(u.id) && (v.status === 'Açıq' || v.status === 'Dayandırılıb')).length})</span></button>`).join('')}</div>` : ''}
       <div class="card"><div class="filters">
         <input type="search" placeholder="Axtar: ad, şirkət, rəhbər…" value="${esc(f.q)}" data-filter="vac.q">
         <select data-filter="vac.status">${opts(['Aktiv', 'Hamısı'].concat(V_STATUSES), f.status)}</select>
         <select data-filter="vac.company">${opts(s.companies, f.company, 'Bütün şirkətlər')}</select>
-        ${isAdmin() ? `<select data-filter="vac.rec">${opts(recruiters().map(u => ({ value: u.id, label: u.fullName })), f.rec, 'Bütün recruiterlər')}</select>` : `<select data-filter="vac.role">${opts([{ value: 'main', label: 'Əsas recruiter olduğum' }, { value: 'assist', label: 'Köməkçi olduğum' }], f.role, 'Bütün vakansiyalarım')}</select>`}
+        ${isAdmin() ? (f.rec ? `<select data-filter="vac.role">${opts([{ value: 'main', label: 'Əsas recruiter olduğu' }, { value: 'assist', label: 'Köməkçi olduğu' }], f.role, 'Əsas + köməkçi olduğu')}</select>` : '') : `<select data-filter="vac.role">${opts([{ value: 'main', label: 'Əsas recruiter olduğum' }, { value: 'assist', label: 'Köməkçi olduğum' }], f.role, 'Bütün vakansiyalarım (əsas + köməkçi)')}</select>`}
       </div>
       ${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>ID</th><th>Vakansiya</th><th>Şirkət / bölmə</th><th>Komanda</th><th class="right">Müraciət</th><th class="right">Prosesdə</th><th class="right">Qəbul / plan</th><th>Açılıb</th><th>Son tarix</th><th class="right">Gün</th><th>Status</th></tr></thead><tbody>
       ${list.map(v => {
@@ -833,8 +837,8 @@
         const openDays = Math.max(0, (days(v.openedAt, v.closedAt || t) || 0) - (+v.pausedDays || 0));
         const late = v.status === 'Açıq' && isDate(v.deadline) && v.deadline < t;
         return `<tr class="click" data-act="goHref" data-href="#/vacancy/${esc(v.id)}">
-          <td class="muted nowrap">${esc(v.id)}</td><td><b>${esc(v.title)}</b>${isHist(v) ? ' <span class="badge b-purple">Keçmiş</span>' : ''}${v.priority === 'Təcili' || v.priority === 'Yüksək' ? ` <span class="badge ${v.priority === 'Təcili' ? 'b-bad' : 'b-warn'}">${esc(v.priority)}</span>` : ''}${!isAdmin() && !isMain(v) ? ' <span class="badge b-purple">Köməkçi</span>' : ''}</td>
-          <td>${esc(v.company)}<div class="muted small">${esc(v.department)}</div></td><td>${teamAvatars(v)}</td>
+          <td class="muted nowrap">${esc(v.id)}</td><td><b>${esc(v.title)}</b>${isHist(v) ? ' <span class="badge b-purple">Keçmiş</span>' : ''}${v.priority === 'Təcili' || v.priority === 'Yüksək' ? ` <span class="badge ${v.priority === 'Təcili' ? 'b-bad' : 'b-warn'}">${esc(v.priority)}</span>` : ''}${(() => { const who = isAdmin() ? f.rec : S.data.user.id; if (!who) return ''; return v.recruiterId === who ? ' <span class="badge b-good">Əsas</span>' : ' <span class="badge b-purple">Köməkçi</span>'; })()}</td>
+          <td>${esc(v.company)}<div class="muted small">${esc(v.department)}</div></td><td>${teamAvatars(v)}<div class="muted small">${teamIds(v).map((id, i) => esc(shortName(userName(id)).split(' ')[0]) + (i ? '' : ' (əsas)')).join(', ')}</div></td>
           <td class="right num">${applicantsOf(v)}</td><td class="right num">${activeApps}</td><td class="right num">${hired} / ${esc(v.headcount)}</td>
           <td class="nowrap">${fmtD(v.openedAt)}</td><td class="nowrap" ${late ? 'style="color:var(--bad);font-weight:650"' : ''}>${fmtD(v.deadline)}</td><td class="right num">${openDays}</td><td>${statusBadge(v.status)}</td></tr>`;
       }).join('')}</tbody></table></div>` : '<div class="empty">Vakansiya tapılmadı.</div>'}</div>`;
@@ -1530,7 +1534,8 @@
       <div class="page-head"><div class="actions"><select data-filter="board.vac" style="min-width:340px">${opts(vacOpts, f.vac)}</select></div>
       <div class="actions">${isMember(v) && REVIEW_STAGES.some(st => appsOfVac(v.id).some(a => a.stage === st)) ? `<button class="btn" data-act="stageReview" data-id="${v.id}">✓ Toplu qərar</button>` : ''}
       ${isMember(v) && v.status === 'Açıq' ? `<button class="btn btn-primary" data-act="addToVacancy" data-id="${v.id}">+ Namizəd</button>` : ''}</div></div>
-      <div class="board">${cols.map(st => {
+      <div class="board-top" id="boardTop"><div></div></div>
+      <div class="board" id="boardMain">${cols.map(st => {
         const items = sortBy(apps.filter(a => a.stage === st), a => a.stageChangedAt, true);
         return `<div class="col ${st === 'İşə qəbul' ? 'st-hire' : st === 'İmtina' ? 'st-reject' : ''}" data-stage="${esc(st)}">
           <div class="col-head"><span>${esc(st)}</span><span class="cnt">${items.length}</span></div>
@@ -1546,6 +1551,13 @@
       }).join('')}</div>`;
   }
   function wireBoard() {
+    const top = $('#boardTop'), main = $('#boardMain');
+    if (top && main) {
+      const sync = () => { top.firstElementChild.style.width = main.scrollWidth + 'px'; top.style.display = main.scrollWidth > main.clientWidth + 2 ? '' : 'none'; };
+      sync(); window.addEventListener('resize', sync);
+      top.addEventListener('scroll', () => { if (main.scrollLeft !== top.scrollLeft) main.scrollLeft = top.scrollLeft; });
+      main.addEventListener('scroll', () => { if (top.scrollLeft !== main.scrollLeft) top.scrollLeft = main.scrollLeft; });
+    }
     $$('.kcard[draggable=true]').forEach(card => {
       card.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', card.dataset.app); card.classList.add('dragging'); });
       card.addEventListener('dragend', () => card.classList.remove('dragging'));
@@ -2311,6 +2323,7 @@
     },
     kNext: (el) => { const a = S.ix.app[el.dataset.id]; if (!a) return; const fl = flowFor(S.ix.vac[a.vacancyId]); const nx = fl[fl.indexOf(a.stage) + 1]; if (nx === 'Müsahibə') return interviewForm(null, { appId: a.id }); if (nx) changeStage(a.id, nx, () => render()); },
     kReject: (el) => changeStage(el.dataset.id, 'İmtina', () => render()),
+    vacRec: (el) => { S.f.vac.rec = el.dataset.id; S.f.vac.role = ''; render(); },
     intReset: () => { Object.assign(S.f.int, { status: 'all', kind: '', q: '', vac: '', rec: '', res: '', from: '', to: '' }); render(); },
     stageReview: (el) => stageReviewModal(S.ix.vac[el.dataset.id]),
     bulkStage: () => {
