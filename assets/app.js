@@ -1710,7 +1710,12 @@
           <div><h3 style="margin-bottom:8px">Mərhələ tarixçəsi</h3><ul class="timeline">${hist.map((h, i) => {
             const nx = hist[i + 1];
             const dur = days(h.at, nx ? nx.at : t);
-            return `<li><span class="dot" style="${h.stage === 'İmtina' ? 'background:var(--bad)' : h.stage === 'İşə qəbul' ? 'background:var(--good)' : h.kind === 'back' ? 'background:var(--warn)' : ''}"></span><div><b>${esc(h.stage)}</b>${h.kind === 'back' ? ' <span class="badge b-warn">geri qaytarıldı</span>' : h.kind === 'reopen' ? ' <span class="badge b-info">bərpa edildi</span>' : ''} <span class="muted small">${fmtDT(h.at)} · ${esc(userName(h.by))}</span><div class="muted small">${nx || !CLOSED.includes(h.stage) ? `${dur} gün` : ''}</div></div></li>`;
+            const when = /T08:00:00\.000Z$/.test(h.at || '') ? fmtD(h.at) : fmtDT(h.at);   // keçmiş tarixlərdə saat göstərilmir
+            const lastHire = h.stage === 'İşə qəbul' && a.stage === 'İşə qəbul' && i === hist.map(x => x.stage).lastIndexOf('İşə qəbul') && isDate(a.hireDate);
+            const head = lastHire
+              ? ` <span class="small">işə başlama: <b>${fmtD(a.hireDate)}</b></span><div class="muted small">təklifi qəbul etdi: ${isDate(a.offerResponseDate) ? fmtD(a.offerResponseDate) : when} · ${esc(userName(h.by))}</div>`
+              : ` <span class="muted small">${when} · ${esc(userName(h.by))}</span>`;
+            return `<li><span class="dot" style="${h.stage === 'İmtina' ? 'background:var(--bad)' : h.stage === 'İşə qəbul' ? 'background:var(--good)' : h.kind === 'back' ? 'background:var(--warn)' : ''}"></span><div><b>${esc(h.stage)}</b>${h.kind === 'back' ? ' <span class="badge b-warn">geri qaytarıldı</span>' : h.kind === 'reopen' ? ' <span class="badge b-info">bərpa edildi</span>' : ''}${head}<div class="muted small">${(nx || !CLOSED.includes(h.stage)) && dur >= 0 ? `${dur} gün` : ''}</div></div></li>`;
           }).join('')}</ul></div>
           <div>
             ${a.offerDate || a.stage === 'Təklif' ? `<h3 style="margin-bottom:8px">Təklif</h3><dl class="kv" style="margin-bottom:14px">
